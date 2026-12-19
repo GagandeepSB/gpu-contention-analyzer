@@ -1,0 +1,41 @@
+name: Quality
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: sudo apt-get update && sudo apt-get install -y libjson-c-dev shellcheck
+      - run: pipx install ruff==0.11.12 && pipx install clang-format==20.1.5
+      - run: sh check.sh
+  hardening:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [native, sanitizers]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libjson-c-dev libwayland-dev wayland-protocols
+      - name: Compile and exercise the mock driver
+        run: |
+          flags="-Wall -Wextra -Werror -Wno-missing-field-initializers"
+          if [[ "${{ matrix.lane }}" == sanitizers ]]; then
+            flags="$flags -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+            export CXX=clang++
+          fi
+          cmake -S . -B build -DCMAKE_CXX_FLAGS="$flags"
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure --timeout 30
+          build/gpucheck record --backend fake --duration 4 --out runs/example
+          build/gpucheck report runs/example | grep 'recovered at 3.100 s'

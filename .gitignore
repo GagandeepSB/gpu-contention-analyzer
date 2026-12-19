@@ -1,0 +1,10 @@
+/.local/
+/build*/
+/runs/
+*.log
+*.jsonl
+.env*
+*.key
+*.gguf
+/private/
+__pycache__/
