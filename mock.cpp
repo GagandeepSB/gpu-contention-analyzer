@@ -13,5 +13,8 @@ int nvmlDeviceGetCount_v2(unsigned *n) {
 int nvmlDeviceGetHandleByIndex_v2(unsigned, Gpu::Device *) {
   return getenv("DENIED") ? 4 : 0;
 }
+int nvmlDeviceGetHandleByUUID(const char *uuid, Gpu::Device *) {
+  return std::string(uuid) == "GPU-test" ? 0 : 4;
+}
 int nvmlDeviceGetMemoryInfo(Gpu::Device, Gpu::Memory *) { return 15; }
 }

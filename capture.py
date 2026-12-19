@@ -1,8 +1,12 @@
 import contextlib
+import hashlib
 import json
 import os
 import subprocess
 import time
+from pathlib import Path
+
+from graphics import graphics
 
 now = time.monotonic_ns
 
@@ -27,6 +31,11 @@ def capture(root, build, seconds, hz, telemetry=True):
     root.mkdir(parents=True, mode=0o700)
     meta = dict(
         v=1,
+        session=hashlib.sha256(
+            Path("/proc/sys/kernel/random/boot_id").read_bytes()
+            + b":"
+            + os.fsencode(os.getenv("GPUCHECK_GPU_UUID", "index-0"))
+        ).hexdigest(),
         incomplete=True,
         hz=hz,
         profile=profile(),
@@ -40,35 +49,39 @@ def capture(root, build, seconds, hz, telemetry=True):
     children = {}
     with (root / "frames.jsonl").open("w") as out:
         try:
-            children["probe"] = subprocess.Popen(
-                [build / "gpucheck-probe", str(seconds)], stdout=out
-            )
-            if telemetry:
-                children["recorder"] = subprocess.Popen(
-                    [
-                        build / "gpucheck",
-                        "record",
-                        "--backend",
-                        "nvml",
-                        "--out",
-                        root / "telemetry",
-                        "--duration",
-                        str(seconds),
-                    ]
+            with graphics(meta) as check_graphics:
+                children["probe"] = subprocess.Popen(
+                    [build / "gpucheck-probe", str(seconds)], stdout=out
                 )
-            yield meta, children
-            for name, p in children.items():
-                while True:
-                    pid, status, r = os.wait4(p.pid, os.WNOHANG)
-                    if pid:
-                        break
-                    if now() - meta["start"] > (seconds + 4) * 1e9:
-                        raise TimeoutError(name)
-                    time.sleep(0.05)
-                p.returncode = os.waitstatus_to_exitcode(status)
-                if p.returncode:
-                    raise RuntimeError(name + " failed")
-                meta[name] = dict(cpu_s=r.ru_utime + r.ru_stime, rss_kib=r.ru_maxrss)
+                if telemetry:
+                    children["recorder"] = subprocess.Popen(
+                        [
+                            build / "gpucheck",
+                            "record",
+                            "--backend",
+                            "nvml",
+                            "--out",
+                            root / "telemetry",
+                            "--duration",
+                            str(seconds),
+                        ]
+                    )
+                yield meta, check_graphics
+                for name, p in children.items():
+                    while True:
+                        check_graphics()
+                        pid, status, r = os.wait4(p.pid, os.WNOHANG)
+                        if pid:
+                            break
+                        if now() - meta["start"] > (seconds + 4) * 1e9:
+                            raise TimeoutError(name)
+                        time.sleep(0.05)
+                    p.returncode = os.waitstatus_to_exitcode(status)
+                    if p.returncode:
+                        raise RuntimeError(name + " failed")
+                    meta[name] = dict(
+                        cpu_s=r.ru_utime + r.ru_stime, rss_kib=r.ru_maxrss
+                    )
             meta["incomplete"] = False
         finally:
             for p in children.values():

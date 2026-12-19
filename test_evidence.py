@@ -24,6 +24,8 @@ def create(root, offset, reserve):
         start=start,
         end=stop,
         hz=10,
+        session="mock-boot",
+        graphics="no match",
         profile="performance",
     )
     if reserve is not None:
@@ -130,13 +132,21 @@ class Evidence(unittest.TestCase):
             self.assertIn("B had higher", read(base / "report/summary.json")["result"])
             self.assertIn("request_first", (base / "report/timeline.csv").read_text())
             path = roots[2] / "trial.json"
-            save(path, dict(read(path), model=None))
+            save(path, dict(read(path), session="other-boot"))
+            compare(roots, base / "reboot")
+            self.assertIn(
+                "unmatched conditions", read(base / "reboot/summary.json")["result"]
+            )
+            save(path, dict(read(path), model=None, graphics="fault"))
             path = roots[1] / "telemetry/manifest.json"
             save(path, dict(read(path), origin_ns=read(path)["origin_ns"] + NS))
             compare(roots, base / "bad")
             rows = read(base / "bad/summary.json")["rows"]
             self.assertIn("telemetry gap", rows[1]["issues"])
             self.assertIn("unverified workload settings", rows[2]["issues"])
+            self.assertIn(
+                "graphics monitoring incomplete or fault detected", rows[2]["issues"]
+            )
 
 
 if __name__ == "__main__":

@@ -16,11 +16,14 @@ FIXTURES = {
         [
             "In Python, define f(x) to return x*x+1.",
             "def f(x):\n    return x*x+1",
-            "Return only the decimal result of sum(f(i) for i in range(10)).",
+            "Evaluate sum(f(i) for i in range(10)). Show your work by writing the addition of the ten individual return values followed by = and their sum. No prose.",
         ],
-        "295",
+        "1 + 2 + 5 + 10 + 17 + 26 + 37 + 50 + 65 + 82 = 295",
     ),
 }
+
+
+TOKEN_LIMIT = {"short": 32, "coding": 64}
 
 
 def stream(response):
@@ -63,7 +66,7 @@ def request(base, model, fixture, timeout):
                 for i, x in enumerate(prompts)
             ],
             temperature=0,
-            max_tokens=32,
+            max_tokens=TOKEN_LIMIT[fixture],
             stream=True,
             stream_options={"include_usage": True},
             chat_template_kwargs={"enable_thinking": False},
@@ -75,6 +78,7 @@ def request(base, model, fixture, timeout):
     sent = now()
     first = tokens = decode = None
     output = ""
+    truncated = False
     try:
         client.request(
             "POST", url.path.rstrip("/") + "/chat/completions", body, headers
@@ -93,6 +97,7 @@ def request(base, model, fixture, timeout):
             if type(speed) in (int, float) and 0 < speed < 1e9:
                 decode = speed
             for choice in event.get("choices", []):
+                truncated |= choice.get("finish_reason") == "length"
                 content = choice.get("delta", {}).get("content")
                 if content:
                     if first is None:
@@ -108,7 +113,8 @@ def request(base, model, fixture, timeout):
             end=now(),
             tokens=tokens,
             decode=decode,
-            correct=output.strip() == answer,
+            correct=not truncated and output.strip() == answer,
+            truncated=truncated,
         )
     finally:
         client.close()
@@ -132,10 +138,12 @@ def rows(file):
 
 
 class Watchdog:
-    def __init__(self):
+    def __init__(self, check_graphics=lambda: None):
+        self.check_graphics = check_graphics
         self.last_frame = self.last_sample = self.low = None
 
     def check(self):
+        self.check_graphics()
         for x in rows(self.frames):
             if x.get("present_ns"):
                 self.last_frame = x["present_ns"]
@@ -193,7 +201,7 @@ def run(a):
         raise ValueError("set GPUCHECK_URL")
     if a.cache == "cold" and not a.restart:
         raise ValueError("cold first request requires an operator-confirmed restart")
-    with capture(a.root, a.build, a.seconds + 45, a.hz) as (m, children):
+    with capture(a.root, a.build, a.seconds + 45, a.hz) as (m, check_graphics):
         m.update(
             model=a.model,
             fixture=a.fixture,
@@ -205,10 +213,10 @@ def run(a):
             scene=a.scene,
             restart=a.restart,
             workload_hash=hashlib.sha256(
-                json.dumps(FIXTURES[a.fixture]).encode()
+                json.dumps((FIXTURES[a.fixture], TOKEN_LIMIT[a.fixture])).encode()
             ).hexdigest(),
         )
-        w = Watchdog()
+        w = Watchdog(check_graphics)
         time.sleep(1)
         folder = a.root / "telemetry"
         w.origin = json.loads((folder / "manifest.json").read_text())["origin_ns"]

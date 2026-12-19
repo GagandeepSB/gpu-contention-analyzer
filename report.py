@@ -1,6 +1,7 @@
 import json
 import sys
 import tempfile
+from collections import deque
 from pathlib import Path
 
 
@@ -8,7 +9,7 @@ def integer(value):
     return type(value) is int and 0 <= value < 2**63
 
 
-def samples(path, complete, dropped=0):
+def samples(path, complete, dropped=0, *, with_size=False):
     previous = -1
     last = -1
     with path.open("rb") as stream:
@@ -57,7 +58,7 @@ def samples(path, complete, dropped=0):
                     raise ValueError("invalid utilization")
                 previous = row["seq"]
                 last = row["t_ns"]
-                yield row
+                yield (row, len(line)) if with_size else row
             except (ValueError, KeyError) as exc:
                 raise ValueError(f"line {seq + 1}: invalid sample") from exc
 
@@ -88,6 +89,41 @@ class Pressure:
         elif not active and duration >= 1_000_000_000:
             self.incidents.append(dict(start_ns=self.since, alert_ns=t, end_ns=None))
             self.since = None
+
+
+class Clips:
+    """Index existing samples so incident windows consume no extra trace space."""
+
+    def __init__(self):
+        self.history = deque()
+        self.size = 0
+        self.windows = []
+        self.until = -1
+
+    def add(self, row, trigger, size):
+        t, seq = row["t_ns"], row["seq"]
+        if self.history:
+            prev, previous_seq, _ = self.history[-1]
+            if t - prev > 300_000_000 or seq != previous_seq + 1:
+                self.history.clear()
+                self.size = 0
+                self.until = -1
+        self.history.append((t, seq, size))
+        self.size += size
+        while self.history and (
+            t - self.history[0][0] > 30_000_000_000 or self.size > 16 * 1024**2
+        ):
+            self.size -= self.history.popleft()[2]
+        if trigger:
+            start, first, _ = self.history[0] if self.history else (t, seq, size)
+            if start > self.until:
+                self.windows.append(dict(first=first, triggers=[]))
+            self.windows[-1]["triggers"].append(dict(seq=seq, reason=trigger))
+            self.until = t + 10_000_000_000
+        if t <= self.until:
+            self.windows[-1].update(last=seq, post_complete=t == self.until)
+        elif self.until >= 0:
+            self.windows[-1]["post_complete"] = True
 
 
 def publish(path, text):
@@ -122,7 +158,10 @@ def report(root):
     gaps = 0
     last = None
     previous = -1
-    for row in samples(root / (prefix + "events.jsonl"), complete, dropped):
+    clips = Clips()
+    for row, size in samples(
+        root / (prefix + "events.jsonl"), complete, dropped, with_size=True
+    ):
         if row["seq"] != previous + 1:
             pressure.since = None
         previous = row["seq"]
@@ -134,7 +173,14 @@ def report(root):
         available = row.get("available_bytes")
         if available is not None:
             host_min = available if host_min is None else min(host_min, available)
+        before = len(pressure.incidents)
         pressure.update(row["t_ns"], row["free_bytes"])
+        reasons = []
+        if row.get("marker") is True:
+            reasons.append("manual")
+        if len(pressure.incidents) > before:
+            reasons.append("pressure")
+        clips.add(row, reasons, size)
         if row["free_bytes"] is not None:
             minimum = (
                 row["free_bytes"]
@@ -148,6 +194,7 @@ def report(root):
     complete = complete and count > 0 and count == meta.get("samples")
     summary = dict(
         incidents=pressure.incidents,
+        clips=clips.windows,
         dropped=dropped,
         gaps=gaps,
         min_available_bytes=host_min,

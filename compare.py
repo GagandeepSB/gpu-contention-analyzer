@@ -58,7 +58,8 @@ def requests(rows, start, end, issues):
     rates = []
     speeds = []
     tokens = []
-    failed = cutoffs = 0
+    failed = cutoffs = matched = truncated = 0
+    known_limits = True
     warmed = False
     last = start
     for x in rows:
@@ -80,7 +81,13 @@ def requests(rows, start, end, issues):
             issues.append("request log gap")
         last = c
         first.append((b - a) / 1e6)
-        if x["correct"] is not True:
+        known_limits &= type(x.get("truncated")) is bool
+        if x.get("truncated"):
+            truncated += 1
+            issues.append("output token limit")
+        elif x["correct"] is True:
+            matched += 1
+        else:
             issues.append("wrong fixture answer")
         if integer(x["tokens"]) and x["tokens"] > 0:
             tokens.append(x["tokens"])
@@ -99,6 +106,9 @@ def requests(rows, start, end, issues):
         decode=median(speeds) if first and len(speeds) == len(first) else None,
         e2e=median(rates) if complete else None,
         aggregate=sum(tokens) * 1e9 / (end - start) if complete else None,
+        matched=matched,
+        completed=len(first),
+        truncated=truncated if known_limits else None,
         failed=failed,
         cutoffs=cutoffs,
     )
@@ -108,6 +118,8 @@ def inspect(root, idle):
     m = read(root / "trial.json")
     f = analyze(root)
     issues = f["reasons"].copy()
+    if m.get("graphics") != "no match":
+        issues.append("graphics monitoring incomplete or fault detected")
     if m.get("abort"):
         issues.append(m["abort"])
         if "phase_start" not in m:
@@ -125,7 +137,7 @@ def inspect(root, idle):
         ):
             issues.append("incomplete phase")
     gpu = telemetry(root, start, end, issues)
-    scene = [m["hz"], m["profile"], gpu["gpu"], gpu["driver"]]
+    scene = [m["hz"], m["profile"], gpu["gpu"], gpu["driver"], m.get("session")]
     if not all(scene) or "unknown" in scene or not 0 < m["hz"] < 10000:
         issues.append("unknown environment")
     data = dict(
@@ -238,7 +250,8 @@ def compare(roots, out):
         [
             "Trial",
             "Reserve MiB",
-            "N",
+            "Matched/N",
+            "Truncated",
             "First p50/p95 ms",
             "Decode",
             "E2E",
@@ -265,7 +278,8 @@ def compare(roots, out):
             [
                 r["name"],
                 str(r.get("reserve") if r.get("reserve") is not None else "—"),
-                str(f.get("n", "—")),
+                f"{r['matched']}/{r['completed']}" if "matched" in r else "—",
+                str(r["truncated"]) if r.get("truncated") is not None else "—",
                 fmt(f.get("p50")) + "/" + fmt(f.get("p95")),
                 *[fmt(r.get(k)) for k in ("decode", "e2e", "aggregate")],
                 fmt(r.get("gap_ms", {}).get("p99")),

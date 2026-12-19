@@ -26,7 +26,9 @@ alert at 1.000 s with recovery at 3.100 s. Choose a new output directory for
 each recording. Reports can be regenerated. Keep the source tree in place
 because the binary invokes the reporting script from the checkout.
 
-## Observe device 0
+## Observe a GPU
+
+The default is device zero. On a multi-GPU desktop set `GPUCHECK_GPU_UUID` to the desired UUID from `nvidia-smi -L` before running doctor, recording or starting the lab. An invalid selection never falls back to another device. Lab comparisons check a digest of the boot ID and device selection. Keep the same selection across the block.
 
 ```sh
 build/gpucheck record --backend nvml --duration 30 --out runs/desktop
@@ -45,6 +47,10 @@ An incident opens after one continuous second strictly below the threshold.
 Recovery requires two seconds strictly above 768 MiB. Missing data or a
 gap over 300 ms resets the timer and leaves open incidents unresolved.
 These defaults are illustrative. They do not guarantee desktop responsiveness.
+
+## Mark a stutter
+
+Send `kill -USR1 "$recorder_pid"` to your own running `gpucheck record` process after its manifest appears. The next sample carries a marker. Multiple signals between samples count as one. Run `gpucheck report` after recording. Each entry in `summary.json` under `clips` identifies an inclusive range of sample sequence numbers in the original trace. Manual markers and pressure alerts include up to 30 seconds or 16 MiB of history and 10 seconds afterward. Overlapping windows merge. Check `post_complete` for a recording that ended early.
 
 ## Trace files
 
@@ -135,7 +141,11 @@ python3 lab.py run runs/short --build build-native --hz 164.956 \
   --model MODEL --revision SERVER_VERSION --scene desktop --fixture short
 ```
 
-Use your actual fixed refresh rate or omit it for unknown refresh. Repeat with coding in a fresh directory. Both fixtures check an exact decimal answer. A worker streams one request at a time with a 10 s socket timeout and a 15 s overall limit. The supervisor stops dispatch on low memory and cancels on sustained pressure, stale samples or stalled presentation. Disconnecting cannot guarantee server cancellation or driver recovery.
+Use your actual fixed refresh rate or omit it for unknown refresh. Repeat with coding in a fresh directory. The short fixture checks a single integer within 32 tokens. The coding fixture checks all ten terms of `sum(f(i) for i in range(10))` for `f(x) = x*x+1` and their sum in one exact equation within 64 tokens. The workload hash includes the output cap. Start a new comparison block after changing fixtures.
+
+A response that reaches the token limit fails even if its text matches. Matched/N counts exact answers among completed requests. Truncated counts server-reported length stops. Cutoffs count requests cancelled at a phase boundary.
+
+A worker streams one request at a time with a 10 s socket timeout and a 15 s overall limit. The supervisor stops dispatch on low memory and cancels on sustained pressure, stale samples or stalled presentation. Disconnecting cannot guarantee server cancellation or driver recovery.
 
 The default is 30 s warmup, 120 s measured and about 14 s recovery. After manually restarting the server, use --cache cold --confirm-manual-restart to label the first request separately. Only warmed requests enter steady-state results. Record --reserve in MiB only when verified. These flags never change server settings. Request timestamps are absolute monotonic nanoseconds. Raw replies and authorization headers stay out of the logs.
 
@@ -158,4 +168,4 @@ loopback SSE -> supervised worker -> requests.jsonl
                  trial.json + monotonic timestamps -> offline comparison
 ```
 
-The recorder currently observes device zero. The supervisor reads local files directly. It does not monitor the system journal or verify a server restart. Run directories contain local metadata. Review all exports before sharing.
+The supervisor reads local files directly. During capture it follows current-boot kernel messages through journalctl for NVIDIA Xid, GPU hang, reset and DRM error patterns. A match stops dispatch. Only the monitor status is saved. An unavailable monitor excludes the trial from configuration selection. Restricted journal visibility can hide events. Check compositor logs and server restarts separately. Run directories contain local metadata. Review all exports before sharing.
