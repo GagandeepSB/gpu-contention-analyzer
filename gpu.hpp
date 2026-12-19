@@ -24,7 +24,7 @@ struct Gpu {
   template <class T> T load(const char *symbol) {
     return reinterpret_cast<T>(dlsym(lib, symbol));
   }
-  Gpu(bool enabled) {
+  Gpu([[maybe_unused]] bool enabled) {
 #ifdef NVML
     if (!enabled)
       return;
