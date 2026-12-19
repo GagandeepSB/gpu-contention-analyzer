@@ -22,6 +22,7 @@ def telemetry(root, start, end, issues):
         or m["simulated"]
         or m["incomplete"]
         or m["skipped"]
+        or m.get("dropped", 0)
         or m["stop"] != "duration"
         or m["threshold_mib"] != 512
     ):

@@ -8,7 +8,8 @@ def integer(value):
     return type(value) is int and 0 <= value < 2**63
 
 
-def samples(path, complete):
+def samples(path, complete, dropped=0):
+    previous = -1
     last = -1
     with path.open("rb") as stream:
         for seq, line in enumerate(stream):
@@ -20,7 +21,11 @@ def samples(path, complete):
                     integer(row[k]) for k in ("seq", "v", "t_ns")
                 ):
                     raise ValueError("invalid header")
-                if row["v"] != 1 or row["seq"] != seq or row["t_ns"] <= last:
+                if (
+                    row["v"] != 1
+                    or not previous < row["seq"] <= seq + dropped
+                    or row["t_ns"] <= last
+                ):
                     raise ValueError("version, sequence or clock mismatch")
                 if row["kind"] != "sample" or row["source"] != (
                     "fake" if path.name.startswith("synthetic-") else "nvml"
@@ -50,6 +55,7 @@ def samples(path, complete):
                     (row.get(k) or 0) > 100 for k in ("gpu_busy_pct", "memory_busy_pct")
                 ):
                     raise ValueError("invalid utilization")
+                previous = row["seq"]
                 last = row["t_ns"]
                 yield row
             except (ValueError, KeyError) as exc:
@@ -101,6 +107,10 @@ def report(root):
         and meta.get("v") == 1
         and meta.get("clock") == "CLOCK_MONOTONIC"
     )
+    dropped = meta.get("dropped", 0)
+    if not integer(dropped):
+        raise ValueError("invalid drop count")
+    complete = complete and not dropped
     threshold = meta.get("threshold_mib", 512)
     if not integer(threshold) or not 0 < threshold < 768:
         raise ValueError("bad threshold")
@@ -111,7 +121,11 @@ def report(root):
     missing_power = 0
     gaps = 0
     last = None
-    for row in samples(root / (prefix + "events.jsonl"), complete):
+    previous = -1
+    for row in samples(root / (prefix + "events.jsonl"), complete, dropped):
+        if row["seq"] != previous + 1:
+            pressure.since = None
+        previous = row["seq"]
         if last is not None and row["t_ns"] - last > 300_000_000:
             gaps += 1
         last = row["t_ns"]
@@ -129,9 +143,12 @@ def report(root):
             )
         count += 1
         missing += row["free_bytes"] is None
+    if dropped and (previous + 1 - count != dropped or count != meta.get("samples")):
+        raise ValueError("drop count mismatch")
     complete = complete and count > 0 and count == meta.get("samples")
     summary = dict(
         incidents=pressure.incidents,
+        dropped=dropped,
         gaps=gaps,
         min_available_bytes=host_min,
         missing_power=None if fake else missing_power,
@@ -151,7 +168,7 @@ def report(root):
     lines = [
         f"# {label} recording ({status})",
         "",
-        f"{count} samples, {missing} missing GPU memory readings, {gaps} gaps over 300 ms.",
+        f"{count} samples, {dropped} dropped, {missing} missing GPU memory readings, {gaps} gaps over 300 ms.",
         f"Minimum free GPU memory was {mib(minimum)}.",
         f"Minimum available host memory was {mib(host_min)}.",
         f"Incident count below {threshold} MiB for at least one second = {len(pressure.incidents)}.",

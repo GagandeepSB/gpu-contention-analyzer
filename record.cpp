@@ -1,6 +1,8 @@
 #include "record.hpp"
 #include "gpu.hpp"
 #include "host.hpp"
+#include "queue.hpp"
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <csignal>
@@ -74,6 +76,10 @@ int record(int argc, char **argv) try {
   int64_t seq = 0, skipped = 0, host_at = 0;
   Host previous;
   bool full = false;
+  SampleQueue<4096> queue;
+  atomic<bool> failed = false;
+  int64_t written = 0;
+  int64_t bytes = 0;
   auto start = chrono::steady_clock::now();
   auto manifest = [&](bool incomplete) {
     Object m;
@@ -81,12 +87,15 @@ int record(int argc, char **argv) try {
     m.str("gpu_model", *gpu.name ? gpu.name : nullptr);
     m.str("driver", *gpu.driver ? gpu.driver : nullptr);
     m.str("gpu_error", fake || gpu.error.empty() ? nullptr : gpu.error.c_str());
-    m.number("samples", seq);
+    m.number("samples", fake ? seq : written);
+    m.number("dropped", queue.dropped());
     m.number("skipped", skipped);
-    m.str("stop", full         ? "disk limit"
-                  : stopped    ? "signal"
-                  : incomplete ? "unfinished"
-                               : "duration");
+    m.str("stop", failed            ? "write failure"
+                  : queue.dropped() ? "queue overflow"
+                  : full            ? "disk limit"
+                  : stopped         ? "signal"
+                  : incomplete      ? "unfinished"
+                                    : "duration");
     m.number("threshold_mib", threshold);
     m.str("clock", "CLOCK_MONOTONIC");
     m.number("origin_ns", fake ? 0
@@ -106,6 +115,18 @@ int record(int argc, char **argv) try {
   ofstream events;
   events.exceptions(ios::badbit | ios::failbit);
   events.open(root / (prefix + "events.jsonl"));
+  jthread writer;
+  if (!fake)
+    writer = jthread([&](stop_token token) {
+      try {
+        while (auto line = queue.pop(token)) {
+          events << *line << endl;
+          ++written;
+        }
+      } catch (...) {
+        failed = true;
+      }
+    });
   int64_t deadline = 0;
   auto elapsed = [&]() -> int64_t {
     return fake ? deadline
@@ -114,7 +135,7 @@ int record(int argc, char **argv) try {
                       .count();
   };
   auto limit = seconds * 1000000000LL;
-  while (deadline < limit && !stopped) {
+  while (deadline < limit && !stopped && !failed) {
     if (!fake)
       this_thread::sleep_until(start + chrono::nanoseconds(deadline));
     auto t = elapsed();
@@ -183,20 +204,31 @@ int record(int argc, char **argv) try {
     }
     e.number("end_ns", elapsed());
     string line = e.dump();
-    if (static_cast<int64_t>(events.tellp()) +
-            static_cast<int64_t>(line.size()) + 1 >
-        max_bytes) {
+    if (bytes + static_cast<int64_t>(line.size()) + 1 > max_bytes) {
       full = true;
       break;
     }
-    events << line << endl;
+    bytes += line.size() + 1;
+    if (fake)
+      events << line << endl;
+    else
+      queue.push(std::move(line));
     ++seq;
     auto next = next_deadline(elapsed());
     skipped += (min<int64_t>(limit, next) - deadline) / period - 1;
     deadline = next;
   }
+  queue.close();
+  if (writer.joinable())
+    writer.join();
+  if (failed) {
+    manifest(true);
+    throw runtime_error("event write failed");
+  }
   events.close();
-  manifest(full || stopped || !seq);
+  manifest(full || stopped || !seq || queue.dropped());
+  if (queue.dropped())
+    throw runtime_error("queue overflow");
   if (full)
     throw runtime_error("disk limit");
   cout << root << ' ' << seq << " samples\n";

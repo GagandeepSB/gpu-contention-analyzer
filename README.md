@@ -82,9 +82,9 @@ The enabled NVML lane tests a mock driver without requiring GPU hardware.
 NVML signatures and units follow the NVIDIA go-nvml API 13 header.
 The temperature query uses the legacy driver entry point.
 
-This prototype supports one GPU by index. It uses a single synchronous writer
+This prototype supports one GPU by index. It uses a bounded writer queue
 and the full trace for incident history. It has no live alerts, separate
-incident clips or automatic tuning. Slow writes can skip samples.
+incident clips or automatic tuning. The device sampler queues up to 4,096 samples. On overflow it drops the oldest pending sample and marks the capture incomplete. Synthetic replay writes synchronously.
 It does not identify other workloads or certify an idle baseline.
 
 ## Example from the four-second synthetic demo
