@@ -11,6 +11,39 @@ from graphics import graphics
 now = time.monotonic_ns
 
 
+class DisplayError(RuntimeError):
+    pass
+
+
+def hypr_state(name):
+    try:
+        return json.loads(
+            subprocess.check_output(
+                ["hyprctl", "-j", name], stderr=subprocess.DEVNULL, timeout=2
+            )
+        )
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise DisplayError(
+            "Cannot verify Hyprland display state. Check hyprctl in the active session."
+        ) from exc
+
+
+def check_display():
+    if not os.getenv("HYPRLAND_INSTANCE_SIGNATURE"):
+        return
+    state = hypr_state("locked")
+    if not isinstance(state, dict) or state.get("locked") is not False:
+        raise DisplayError(
+            "Hyprland session locked or unverifiable. Unlock the desktop before capture."
+        )
+    monitors = hypr_state("monitors")
+    if not isinstance(monitors, list) or not any(
+        isinstance(m, dict) and m.get("focused") is True and m.get("dpmsStatus") is True
+        for m in monitors
+    ):
+        raise DisplayError("Wake and focus the display before capture.")
+
+
 def save(path, data):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
@@ -28,6 +61,7 @@ def profile():
 
 @contextlib.contextmanager
 def capture(root, build, seconds, hz, telemetry=True):
+    check_display()
     root.mkdir(parents=True, mode=0o700)
     meta = dict(
         v=1,
@@ -94,11 +128,16 @@ def capture(root, build, seconds, hz, telemetry=True):
                     meta[name] = dict(
                         cpu_s=r.ru_utime + r.ru_stime, rss_kib=r.ru_maxrss
                     )
+            meta["end"] = now()
+            check_display()
             meta["incomplete"] = False
+        except DisplayError as exc:
+            meta["abort"] = str(exc)
+            raise
         finally:
             for p in children.values():
                 if p.poll() is None:
                     p.kill()
                     p.wait()
-            meta["end"] = now()
+            meta.setdefault("end", now())
             save(path, meta)

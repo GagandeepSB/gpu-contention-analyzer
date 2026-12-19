@@ -1,6 +1,6 @@
 import unittest
 
-from compare import decide, requests
+from compare import blocks, decide, requests
 
 
 class Comparison(unittest.TestCase):
@@ -43,6 +43,36 @@ class Comparison(unittest.TestCase):
         rows = self.block([10, 12, 13, 10])
         rows[3]["model_config"] = ["q8", 4096]
         self.assertIn("unmatched", decide(rows))
+
+    def test_blocks(self):
+        rows = self.block([10, 12, 13, 10])
+        for i, r in enumerate(rows):
+            r.update(name=str(i), settings=["short", "hash", "warm"])
+        for i, r in enumerate(self.block([10, 10, 10, 10])[2:], 6):
+            rows.append(
+                dict(
+                    r,
+                    name=str(i),
+                    start=i,
+                    end=i + 1,
+                    settings=["coding", "hash", "cold"],
+                )
+            )
+        reports = blocks(rows)
+        self.assertEqual([r["fixture"] for r in reports], ["short", "coding"])
+        self.assertEqual(reports[0]["delta_tokens_s"], [2, 3])
+        self.assertEqual(reports[1]["median_tokens_s"], 0)
+        self.assertEqual(reports[1]["cache"], "cold")
+        for n in (1, 2, 3):
+            self.assertIn("insufficient evidence", blocks(rows[:-n])[1]["result"])
+        rows[-1]["settings"][2] = "warm"
+        self.assertNotIn("delta_tokens_s", blocks(rows)[1])
+
+    def test_trial_idle(self):
+        rows = self.block([10, 12, 13, 10])
+        rows[2].update(idle=dict(rows[0], gap_ms={"p99": 21}), recovery=rows[1])
+        self.assertIn("desktop limits", decide(rows))
+        self.assertIn("degraded trial idle", rows[2]["issues"])
 
     def test_usage(self):
         issues = []
