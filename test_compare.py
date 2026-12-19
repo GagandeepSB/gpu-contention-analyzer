@@ -1,0 +1,63 @@
+import unittest
+
+from compare import decide, requests
+
+
+class Comparison(unittest.TestCase):
+    def block(self, rates):
+        return [
+            dict(
+                start=i,
+                end=i + 1,
+                issues=[],
+                environment=["desktop"],
+                settings=["short"],
+                model_config=["q4", 4096],
+                reserve=r,
+                aggregate=v,
+                reasons=[],
+                gap_ms={"p99": 16},
+                long_fraction=0,
+            )
+            for i, (r, v) in enumerate(
+                zip([None, None, 480, 640, 640, 480], [None, None, *rates])
+            )
+        ]
+
+    def test_pairs(self):
+        rows = self.block([10, 12, 13, 10])
+        self.assertIn("B had higher", decide(rows))
+        rows[-1]["start"] = 0
+        self.assertIn("unordered", decide(rows))
+        self.assertIn("Tie", decide(self.block([10, 11, 12, 12])))
+        self.assertIn("inconsistent", decide(self.block([10, 12, 9, 10])))
+        rows = self.block([10, 12, 13, 10])
+        rows[-1]["gap_ms"]["p99"] = 20
+        self.assertIn("desktop limits", decide(rows))
+        rows = self.block([10, 12, 13, 10])
+        rows[3]["model_config"] = ["q8", 4096]
+        self.assertIn("unmatched", decide(rows))
+
+    def test_usage(self):
+        issues = []
+        x = dict(
+            phase="inference",
+            sent=0,
+            first=1000000,
+            end=1000000000,
+            tokens=6,
+            decode=None,
+            correct=True,
+        )
+        result = requests([dict(phase="cold", end=0), x], 0, 2000000000, issues)
+        self.assertFalse(issues)
+        self.assertEqual(result["first_ms"]["p95"], 1)
+        self.assertEqual(result["aggregate"], 3)
+        self.assertEqual(result["e2e"], 6)
+        x["tokens"] = None
+        self.assertIsNone(requests([x], 0, 2000000000, issues)["aggregate"])
+        self.assertTrue(issues)
+
+
+if __name__ == "__main__":
+    unittest.main()

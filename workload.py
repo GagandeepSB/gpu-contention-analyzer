@@ -199,6 +199,8 @@ def run(a):
             fixture=a.fixture,
             cache=a.cache,
             reserve=a.reserve,
+            precision=a.precision,
+            context=a.context,
             revision=a.revision,
             scene=a.scene,
             restart=a.restart,
@@ -218,12 +220,14 @@ def run(a):
             try:
                 w.check()
                 m["warmup"] = now()
+                save(a.root / "trial.json", m)
                 cold = a.cache == "cold"
                 for phase, duration in [("warmup", 30), ("inference", a.seconds)]:
                     start = now()
                     deadline = start + duration * 10**9
                     if phase == "inference":
                         m.update(phase_start=start, phase_end=deadline)
+                        save(a.root / "trial.json", m)
                     while now() < deadline:
                         w.check()
                         if w.low is not None:
