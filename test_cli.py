@@ -42,6 +42,28 @@ class Replay(unittest.TestCase):
         run("report", self.root)
         return json.loads((self.root / "synthetic-summary.json").read_text())
 
+    def test_clips(self):
+        self.trace([900] * 350 + [500] * 11 + [900] * 600)
+        rows = self.events.read_text().splitlines()
+        for i in (380, 900):
+            rows[i] = json.dumps(dict(json.loads(rows[i]), marker=True))
+        self.events.write_text("\n".join(rows) + "\n")
+        a, b = self.report()["clips"]
+        self.assertEqual((a["first"], a["last"]), (60, 480))
+        self.assertEqual(len(a["triggers"]), 2)
+        self.assertTrue(a["post_complete"])
+        self.assertEqual((b["first"], b["last"]), (600, 960))
+        self.assertFalse(b["post_complete"])
+
+    def test_missing_post_trigger_evidence(self):
+        self.trace([500] * 11 + [900] * 5)
+        rows = list(map(json.loads, self.events.read_text().splitlines()))
+        for row in rows[11:]:
+            row["t_ns"] += 11_000_000_000
+            row["end_ns"] = row["t_ns"]
+        self.events.write_text("".join(json.dumps(x) + "\n" for x in rows))
+        self.assertFalse(self.report()["clips"][0]["post_complete"])
+
     def test_schema(self):
         self.trace([500, None])
         self.assertEqual(self.report()["missing"], 1)

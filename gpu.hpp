@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdlib>
 #include <dlfcn.h>
 #include <string>
 struct Gpu {
@@ -58,8 +59,19 @@ struct Gpu {
       error = "no visible GPUs";
       return;
     }
-    if (!rc)
-      rc = handle(0, &device);
+    if (!rc) {
+      if (const char *uuid = std::getenv("GPUCHECK_GPU_UUID")) {
+        auto by_uuid =
+            load<int (*)(const char *, Device *)>("nvmlDeviceGetHandleByUUID");
+        if (!by_uuid || !*uuid) {
+          error = "UUID selection unavailable or empty";
+          return;
+        }
+        rc = by_uuid(uuid, &device);
+      } else {
+        rc = handle(0, &device);
+      }
+    }
     if (rc) {
       error = message(rc);
       return;

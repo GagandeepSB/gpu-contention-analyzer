@@ -54,6 +54,17 @@ class Comparison(unittest.TestCase):
         self.assertEqual(result["first_ms"]["p95"], 1)
         self.assertEqual(result["aggregate"], 3)
         self.assertEqual(result["e2e"], 6)
+        self.assertEqual(result["matched"], 1)
+        clipped = requests(
+            [dict(phase="warmup", end=0), dict(x, truncated=True)],
+            0,
+            2000000000,
+            issues,
+        )
+        self.assertEqual(clipped["matched"], 0)
+        self.assertEqual(clipped["truncated"], 1)
+        self.assertEqual(issues, ["output token limit"])
+        issues.clear()
         x["tokens"] = None
         self.assertIsNone(requests([x], 0, 2000000000, issues)["aggregate"])
         self.assertTrue(issues)

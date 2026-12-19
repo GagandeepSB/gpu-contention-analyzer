@@ -16,6 +16,8 @@ namespace fs = std::filesystem;
 using namespace std;
 namespace {
 volatile sig_atomic_t stopped = 0;
+volatile sig_atomic_t marked = 0;
+void mark(int) { marked = 1; }
 void interrupt(int) { stopped = 1; }
 struct Object {
   unique_ptr<json_object, decltype(&json_object_put)> obj{
@@ -69,6 +71,7 @@ int record(int argc, char **argv) try {
         "require --backend fake|nvml --out NEW_DIR, duration "
         "1..86400, threshold 1..767 MiB");
   signal(SIGINT, interrupt);
+  signal(SIGUSR1, mark);
   if (!fs::create_directories(root))
     throw runtime_error("output already exists");
   Gpu gpu(!fake);
@@ -143,6 +146,10 @@ int record(int argc, char **argv) try {
       break;
     Object e;
     e.number("v", 1);
+    if (marked) {
+      marked = 0;
+      e.put("marker", json_object_new_boolean(true));
+    }
     e.number("seq", seq);
     e.number("t_ns", t);
     e.str("kind", "sample");
