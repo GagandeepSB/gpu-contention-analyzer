@@ -106,5 +106,76 @@ class Comparison(unittest.TestCase):
         self.assertTrue(issues)
 
 
+class Qualification(unittest.TestCase):
+    def test_missing_references_and_short_tolerance(self):
+        from compare import compare, rank
+
+        self.assertIn("insufficient", rank([], [dict(issues=[])] * 8, {}, 0.1, 0.01))
+        with self.assertRaisesRegex(ValueError, "two fractions"):
+            compare([], None, [0.2])
+
+    def test_short_settings(self):
+        from compare import qualify
+
+        for settings in ([], ["short"], ["short", "hash"], "abc", {}):
+            rows = [{}, {}, dict(name="partial", settings=settings)]
+            self.assertIn("insufficient", qualify(rows, 0.2, 0.01)[0]["result"])
+            self.assertIn("insufficient", blocks(rows)[0]["result"])
+
+    def test_interleaved_blocks(self):
+        from compare import qualify
+
+        trials = [
+            dict(name=str(i), settings=[fixture, "hash", "warm"])
+            for i, fixture in enumerate(["short", "coding"] * 8)
+        ]
+        self.assertIn("mixed block", qualify([{}, {}, *trials], 0.2, 0.01)[0]["result"])
+
+    def test_calibration(self):
+        from compare import qualify
+
+        def result(b=13, reverse=13, degraded=False, mismatch=False):
+            rows = Comparison().block([10, b, b, 11])
+            for i, (reserve, rate) in enumerate(
+                zip([640, 480, 480, 640], [reverse, 10, 11, reverse]), 6
+            ):
+                rows.append(
+                    dict(
+                        rows[2],
+                        reserve=reserve,
+                        aggregate=rate,
+                        start=i,
+                        end=i + 1,
+                        issues=[],
+                    )
+                )
+            for i, t in enumerate(rows):
+                t.update(
+                    name=str(i),
+                    settings=["short", "hash", "warm"],
+                    binding="demo",
+                    truncated=0,
+                )
+                if i >= 2:
+                    t.update(idle=rows[0], recovery=rows[1])
+            if degraded:
+                rows[3]["gap_ms"] = {"p99": 30}
+            if mismatch:
+                rows[5]["binding"] = "changed"
+            decision = qualify(rows, 0.2, 0.01)[0]
+            if "delta_tokens_s" in decision:
+                self.assertEqual(
+                    decision["delta_tokens_s"],
+                    [b - 10, b - 11, reverse - 10, reverse - 11],
+                )
+            return decision["result"]
+
+        self.assertIn("B faster", result())
+        self.assertIn("tie", result(11, 11))
+        self.assertIn("insufficient", result(13, 8))
+        self.assertIn("sole qualifying", result(degraded=True))
+        self.assertIn("insufficient", result(mismatch=True))
+
+
 if __name__ == "__main__":
     unittest.main()

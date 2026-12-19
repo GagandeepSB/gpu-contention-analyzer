@@ -64,6 +64,19 @@ class Replay(unittest.TestCase):
         self.events.write_text("".join(json.dumps(x) + "\n" for x in rows))
         self.assertFalse(self.report()["clips"][0]["post_complete"])
 
+    def test_marker_after_sequence_gap(self):
+        self.trace([900] * 6)
+        rows = list(map(json.loads, self.events.read_text().splitlines()))
+        del rows[2]
+        (self.root / "synthetic-manifest.json").write_text(
+            json.dumps(dict(dropped=1, samples=5))
+        )
+        rows[1]["marker"] = rows[2]["marker"] = True
+        self.events.write_text("".join(json.dumps(x) + "\n" for x in rows))
+        first, second = self.report()["clips"]
+        self.assertEqual((first["last"], second["first"]), (1, 3))
+        self.assertFalse(first["post_complete"])
+
     def test_schema(self):
         self.trace([500, None])
         self.assertEqual(self.report()["missing"], 1)

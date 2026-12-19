@@ -30,6 +30,7 @@ def frames(rows, start, end, hz):
     outputs = set()
     discarded = unresolved = 0
     periods = []
+    late = 0
     for i, c in commits.items():
         t = c["commit_ns"]
         if not start <= t < end:
@@ -45,6 +46,7 @@ def frames(rows, start, end, hz):
         if at < t or at > f["received_ns"]:
             raise ValueError("presentation clock mismatch")
         if at >= end:
+            late += 1
             continue
         visible.append((at, f["output"], f["refresh_ns"]))
         lat.append((at - t) / 1e6)
@@ -73,7 +75,10 @@ def frames(rows, start, end, hz):
         gap_ms=distribution(gaps),
         latency_ms=distribution(lat),
         discarded=discarded,
-        discard_fraction=discarded / max(1, len(visible) + discarded),
+        discard_fraction=discarded / (len(visible) + discarded)
+        if visible or discarded
+        else None,
+        late=late,
         unresolved=unresolved,
         terminal_ms=tail,
         long_fraction=sum(x > 2000 / hz for x in gaps) / len(gaps)

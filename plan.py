@@ -65,8 +65,8 @@ def dry_run(path: Path) -> dict:
             raise ValueError(f"invalid bounded setting: {field}")
     if plan["concurrency"] != 1 or plan["warmup_min_s"] > plan["warmup_timeout_s"]:
         raise ValueError("unsupported concurrency or warmup bounds")
-    if plan["order"] != ["A", "B", "B", "A"]:
-        raise ValueError("order must be the golden ABBA block")
+    if plan["order"] not in (["A", "B", "B", "A"], ["B", "A", "A", "B"]):
+        raise ValueError("order must be the golden ABBA or reverse BAAB block")
     if (
         not isinstance(plan["workloads"], list)
         or not plan["workloads"]
@@ -84,7 +84,7 @@ def dry_run(path: Path) -> dict:
             raise ValueError(f"{field} must be at least {minimum}")
     trials = [
         {
-            "id": f"{workload}-{index + 1}",
+            "id": f"{workload}-{index + 1}-{config}",
             "workload": workload,
             "configuration": config,
             "trial": index + 1,

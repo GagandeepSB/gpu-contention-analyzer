@@ -90,7 +90,7 @@ The temperature query uses the legacy driver entry point.
 
 This prototype supports one GPU by index. It uses a bounded writer queue
 and the full trace for incident history. It has no live alerts, separate
-incident clips or automatic tuning. The device sampler queues up to 4,096 samples. On overflow it drops the oldest pending sample and marks the capture incomplete. Synthetic replay writes synchronously.
+incident clips or automatic tuning. The device sampler queues up to 4,096 samples. On overflow it drops the oldest pending sample, stops sampling and marks the capture incomplete. Always check the manifest before using events. A writer failure preserves the partial trace for diagnosis. Synthetic replay writes synchronously.
 It does not identify other workloads or certify an idle baseline.
 
 ## Example from the four-second synthetic demo
@@ -136,9 +136,12 @@ clock is unavailable, use the telemetry-only record command above.
 
 ### Replay a local model
 
-**Supervised experiments only.** The live runner lacks independent shutdown
-on lead loss. Keep an operator present. Treat comparison output as descriptive
-until tolerances, noise and effective settings have been verified.
+**Supervised experiments only.** Keep an operator present. The optional
+`--lead-ms` deadline (1–60000 ms) requires a host adapter to call
+`workload.renew(root, usage, issued)` on each lead action with both current
+quota percentages and the monotonic timestamp in nanoseconds. A stale or
+missing heartbeat stops dispatch. No adapter ships in the archive. Expiry
+cannot detect quota loss immediately or guarantee server cancellation.
 
 Keep the probe visible. Live runs require four positive integer environment variables. Set `GPUCHECK_MIN_FREE_MIB` for the memory floor, `GPUCHECK_PRESSURE_MS` for the maximum sustained breach, `GPUCHECK_HEARTBEAT_MS` for telemetry age and `GPUCHECK_SILENCE_MS` for presentation silence. Choose device-specific limits before running. The controller checks the recorder, probe, journal and disk before granting each request a short dispatch lease. Killing the client leaves server cancellation unconfirmed.
 
@@ -165,7 +168,7 @@ Use two 60-second idle captures with telemetry and four independent runs on the 
 python3 lab.py compare runs/idle1 runs/idle2 runs/a1 runs/b1 runs/b2 runs/a2 --out runs/comparison
 ```
 
-Read report.md for exclusions, trials.csv for the table, summary.json for latency, gaps, discards and incidents, and timeline.csv for measured events relative to phase start. Request end values are server token counts. The first-content and decode columns summarize completed requests. Aggregate throughput includes dispatch overhead and idle time. Missing usage leaves token-count rates blank.
+Read report.md for exclusions, trials.csv for the table, summary.json for latency, gaps, discards and incidents, and timeline.csv for measured events relative to phase start. Request end values are server token counts. The first-content and decode columns summarize completed requests. Aggregate throughput includes dispatch overhead and idle time. A stream must report a finish reason before [DONE]. Missing usage leaves token-count rates blank.
 
 The report compares each run to both idle references using the overhead limits above. It shows both paired changes and the range of each configuration. Opposite signs are inconclusive. Results remain descriptive until tolerance and baseline noise are calibrated. These are exploratory comparisons with two repeats per setting. Confirm visibility, actual server settings, identical hardware and graphics logs separately before using a result. No process is launched to change the reserve.
 
@@ -177,6 +180,30 @@ loopback SSE -> supervised worker -> requests.jsonl
 ```
 
 The supervisor reads local files directly. During capture it follows current-boot kernel messages through journalctl for NVIDIA Xid, GPU hang, reset and DRM error patterns. A match stops dispatch. Only the monitor status is saved. An unavailable monitor excludes the trial from configuration selection. Restricted journal visibility can hide events. Check compositor logs and server restarts separately. Run directories contain local metadata. Review all exports before sharing.
+
+### Reproduce the synthetic comparison
+
+Run from the source root with fresh output directories.
+
+```sh
+python3 -c 'from pathlib import Path; from test_evidence import demo; demo(Path("synthetic"))'
+python3 lab.py compare synthetic/demo-* --tolerance 0.2 0.01 --out replay
+diff SAMPLE.md replay/report.md
+```
+
+[Sample report](SAMPLE.md) uses invented data. The two example fractions allow
+a 20% p99 gap increase and a one percentage point increase in long gaps.
+Choose limits before collecting real evidence. For each fixture and cache
+policy, supply ABBA followed by BAAB after the two idle references.
+Metric version 2 compares median aggregate tokens/s against the full range
+of four stock runs. Opposing pair directions prevent a speed verdict.
+
+For live comparisons, pass `--settings FILE` with a private JSON object
+matching the CLI fields `model`, `revision`, `context`, `precision`, `reserve`
+and `scene`. Include `isolated: true` and a nonempty `controls` object with
+all other effective engine settings. The runner checks the model list and
+hashes the snapshot except reserve at both ends. Verify settings against
+the server yourself. The file records an operator assertion.
 
 ## Check a plan offline
 

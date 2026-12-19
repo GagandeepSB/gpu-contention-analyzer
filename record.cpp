@@ -138,7 +138,7 @@ int record(int argc, char **argv) try {
                       .count();
   };
   auto limit = seconds * 1000000000LL;
-  while (deadline < limit && !stopped && !failed) {
+  while (deadline < limit && !stopped && !failed && !queue.dropped()) {
     if (!fake)
       this_thread::sleep_until(start + chrono::nanoseconds(deadline));
     auto t = elapsed();

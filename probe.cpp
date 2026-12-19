@@ -104,15 +104,19 @@ int main(int argc, char **argv) {
     return 2;
   setlinebuf(stdout);
   auto *d = wl_display_connect(nullptr);
-  if (!d)
+  if (!d) {
+    fprintf(stderr,
+            "Wayland unavailable. Use gpucheck record for telemetry only.\n");
     return 3;
+  }
   auto *r = wl_display_get_registry(d);
   const wl_registry_listener registry = {
       global, [](void *, wl_registry *, unsigned) {}};
   wl_registry_add_listener(r, &registry, nullptr);
   if (wl_display_roundtrip(d) < 0 || !shm || !shell || !presentation ||
       !compositor) {
-    fprintf(stderr, "required Wayland protocols unavailable\n");
+    fprintf(stderr, "required Wayland protocols unavailable. Use gpucheck "
+                    "record for telemetry only.\n");
     return 3;
   }
   const xdg_wm_base_listener ping = {
@@ -122,7 +126,8 @@ int main(int argc, char **argv) {
       [](void *, wp_presentation *, unsigned id) { clock_id = id; }};
   wp_presentation_add_listener(presentation, &clock, nullptr);
   if (wl_display_roundtrip(d) < 0 || clock_id != CLOCK_MONOTONIC) {
-    fprintf(stderr, "unsupported presentation clock\n");
+    fprintf(stderr, "unsupported presentation clock. Use gpucheck record for "
+                    "telemetry only.\n");
     return 3;
   }
   surface = wl_compositor_create_surface(compositor);

@@ -24,6 +24,12 @@ def main():
             else:
                 for key in ("model", "revision", "scene"):
                     s.add_argument("--" + key, required=True)
+                s.add_argument("--settings", type=Path)
+                s.add_argument(
+                    "--lead-ms",
+                    type=int,
+                    help="require a fresh quota heartbeat for unattended trials",
+                )
                 s.add_argument("--reserve", type=int)
                 s.add_argument("--precision")
                 s.add_argument("--context", type=int)
@@ -40,6 +46,9 @@ def main():
     s = sub.add_parser("compare")
     s.add_argument("idle", type=Path, nargs=2)
     s.add_argument("trials", type=Path, nargs="+")
+    s.add_argument(
+        "--tolerance", nargs=2, type=float, metavar=("GAP_FRACTION", "LONG_INCREASE")
+    )
     s.add_argument("--out", type=Path, required=True)
     sub.add_parser("plan").add_argument("path", type=Path)
     a = parser.parse_args()
@@ -49,7 +58,7 @@ def main():
         except ValueError as exc:
             parser.error(str(exc))
     if a.command == "compare":
-        return compare(a.idle + a.trials, a.out)
+        return compare(a.idle + a.trials, a.out, a.tolerance)
     if a.command == "idle":
         with capture(a.root, a.build, a.seconds, a.hz, not a.probe_only):
             pass
