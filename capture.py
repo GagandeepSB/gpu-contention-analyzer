@@ -1,0 +1,79 @@
+import contextlib
+import json
+import os
+import subprocess
+import time
+
+now = time.monotonic_ns
+
+
+def save(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+    tmp.replace(path)
+
+
+def profile():
+    try:
+        return subprocess.check_output(
+            ["powerprofilesctl", "get"], text=True, stderr=subprocess.DEVNULL, timeout=2
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+@contextlib.contextmanager
+def capture(root, build, seconds, hz, telemetry=True):
+    root.mkdir(parents=True, mode=0o700)
+    meta = dict(
+        v=1,
+        incomplete=True,
+        hz=hz,
+        profile=profile(),
+        load=os.getloadavg()[0],
+        clock="CLOCK_MONOTONIC",
+        start=now(),
+        seconds=seconds,
+    )
+    path = root / "trial.json"
+    save(path, meta)
+    children = {}
+    with (root / "frames.jsonl").open("w") as out:
+        try:
+            children["probe"] = subprocess.Popen(
+                [build / "gpucheck-probe", str(seconds)], stdout=out
+            )
+            if telemetry:
+                children["recorder"] = subprocess.Popen(
+                    [
+                        build / "gpucheck",
+                        "record",
+                        "--backend",
+                        "nvml",
+                        "--out",
+                        root / "telemetry",
+                        "--duration",
+                        str(seconds),
+                    ]
+                )
+            yield meta, children
+            for name, p in children.items():
+                while True:
+                    pid, status, r = os.wait4(p.pid, os.WNOHANG)
+                    if pid:
+                        break
+                    if now() - meta["start"] > (seconds + 4) * 1e9:
+                        raise TimeoutError(name)
+                    time.sleep(0.05)
+                p.returncode = os.waitstatus_to_exitcode(status)
+                if p.returncode:
+                    raise RuntimeError(name + " failed")
+                meta[name] = dict(cpu_s=r.ru_utime + r.ru_stime, rss_kib=r.ru_maxrss)
+            meta["incomplete"] = False
+        finally:
+            for p in children.values():
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+            meta["end"] = now()
+            save(path, meta)
