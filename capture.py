@@ -66,7 +66,19 @@ def capture(root, build, seconds, hz, telemetry=True):
                             str(seconds),
                         ]
                     )
-                yield meta, check_graphics
+
+                def live_check():
+                    check_graphics()
+                    if meta["graphics"] != "watching":
+                        raise RuntimeError("graphics unavailable")
+                    for name, child in children.items():
+                        if child.poll() is not None:
+                            raise RuntimeError(name + " exited")
+                    disk = os.statvfs(root)
+                    if disk.f_bavail * disk.f_frsize < 64 * 1024**2:
+                        raise RuntimeError("disk reserve reached")
+
+                yield meta, live_check
                 for name, p in children.items():
                     while True:
                         check_graphics()

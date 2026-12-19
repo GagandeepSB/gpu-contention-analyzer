@@ -44,7 +44,7 @@ def stream(response):
     raise ValueError("stream limit")
 
 
-def request(base, model, fixture, timeout):
+def request(base, model, fixture, timeout, lease=None):
     url = urlsplit(base)
     if (
         url.scheme != "http"
@@ -80,6 +80,11 @@ def request(base, model, fixture, timeout):
     output = ""
     truncated = False
     try:
+        if lease is not None:
+            client.connect()
+            sent = now()
+            if sent >= lease:
+                raise RuntimeError("expired lease")
         client.request(
             "POST", url.path.rstrip("/") + "/chat/completions", body, headers
         )
@@ -122,7 +127,11 @@ def request(base, model, fixture, timeout):
 
 def worker(pipe, model, fixture):
     try:
-        pipe.send(request(os.environ["GPUCHECK_URL"], model, fixture, 10))
+        pipe.send("ready")
+        lease = pipe.recv() if pipe.poll(1) else 0
+        if lease <= now():
+            raise RuntimeError("expired lease")
+        pipe.send(request(os.environ["GPUCHECK_URL"], model, fixture, 10, lease))
     except Exception as exc:
         pipe.send(dict(error=type(exc).__name__, end=now()))
 
@@ -137,8 +146,17 @@ def rows(file):
         yield json.loads(line)
 
 
+def limits():
+    keys = ("MIN_FREE_MIB", "PRESSURE_MS", "HEARTBEAT_MS", "SILENCE_MS")
+    values = tuple(int(os.getenv("GPUCHECK_" + k, "0")) for k in keys)
+    if min(values) <= 0:
+        raise ValueError("positive GPUCHECK limits required: " + ", ".join(keys))
+    return values
+
+
 class Watchdog:
-    def __init__(self, check_graphics=lambda: None):
+    def __init__(self, check_graphics=lambda: None, policy=(512, 1000, 300, 500)):
+        self.minimum, self.pressure, self.heartbeat, self.silence = policy
         self.check_graphics = check_graphics
         self.last_frame = self.last_sample = self.low = None
 
@@ -151,28 +169,44 @@ class Watchdog:
             self.last_sample = self.origin + x["t_ns"]
             if x["free_bytes"] is None:
                 raise RuntimeError("GPU unavailable")
-            if x["free_bytes"] < 512 * 1048576:
+            if x["free_bytes"] < self.minimum * 1048576:
                 if self.low is None:
                     self.low = self.last_sample
-                if self.last_sample - self.low >= 10**9:
+                if self.last_sample - self.low >= self.pressure * 10**6:
                     raise RuntimeError("sustained pressure")
             else:
                 self.low = None
         t = now()
-        if self.last_frame is None or t - self.last_frame > 500000000:
+        if self.last_frame is None or t - self.last_frame > self.silence * 10**6:
             raise RuntimeError("probe stalled")
-        if self.last_sample is None or t - self.last_sample > 300000000:
+        if self.last_sample is None or t - self.last_sample > self.heartbeat * 10**6:
             raise RuntimeError("telemetry stalled")
 
 
 def supervised(w, a, deadline):
+    try:
+        w.check()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return dict(error="monitor " + type(exc).__name__, end=now())
     ctx = multiprocessing.get_context("spawn")
-    recv, send = ctx.Pipe(False)
+    recv, send = ctx.Pipe()
     proc = ctx.Process(target=worker, args=(send, a.model, a.fixture))
     launched = now()
     proc.start()
     send.close()
     try:
+        if not recv.poll(1) or recv.recv() != "ready":
+            raise RuntimeError("worker startup failed")
+        w.check()
+        if w.low is not None or now() >= deadline:
+            raise RuntimeError("dispatch denied")
+        recv.send(
+            min(
+                deadline,
+                w.last_sample + w.heartbeat * 10**6,
+                w.last_frame + w.silence * 10**6,
+            )
+        )
         while not recv.poll(0.05):
             w.check()
             if now() - launched > 15e9:
@@ -191,10 +225,13 @@ def supervised(w, a, deadline):
         proc.join()
     if "error" not in result and result["end"] > deadline:
         result = dict(error="phase cutoff", end=result["end"])
+    if "error" in result:
+        result["server_cancellation"] = "unconfirmed"
     return dict(launched=launched, **result)
 
 
 def run(a):
+    policy = limits()
     if a.seconds < 120:
         raise ValueError("use at least 120 seconds")
     if not os.getenv("GPUCHECK_URL"):
@@ -216,7 +253,8 @@ def run(a):
                 json.dumps((FIXTURES[a.fixture], TOKEN_LIMIT[a.fixture])).encode()
             ).hexdigest(),
         )
-        w = Watchdog(check_graphics)
+        m["limits_mib_ms"] = policy
+        w = Watchdog(check_graphics, policy)
         time.sleep(1)
         folder = a.root / "telemetry"
         w.origin = json.loads((folder / "manifest.json").read_text())["origin_ns"]

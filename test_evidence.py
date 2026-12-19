@@ -129,7 +129,9 @@ class Evidence(unittest.TestCase):
             for i, reserve in enumerate([None, None, 100, 200, 200, 100]):
                 create(roots[i], 200 * i + 1, reserve)
             compare(roots, base / "report")
-            self.assertIn("B had higher", read(base / "report/summary.json")["result"])
+            self.assertIn(
+                "descriptive only", read(base / "report/summary.json")["result"]
+            )
             self.assertIn("request_first", (base / "report/timeline.csv").read_text())
             path = roots[2] / "trial.json"
             save(path, dict(read(path), session="other-boot"))

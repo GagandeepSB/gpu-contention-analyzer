@@ -210,20 +210,33 @@ def decide(rows):
     if any(left["end"] > right["start"] for left, right in zip(rows, rows[1:])):
         return "insufficient evidence — overlapping or unordered captures"
     order = [t["reserve"] for t in trials]
-    if len(order) != 4 or order[0] >= order[1] or order != order[::-1]:
-        return "insufficient evidence — supply one chronological A-B-B-A block"
+    if len(order) != 4 or order[0] == order[1] or order != order[::-1]:
+        return "insufficient evidence — supply one chronological ABBA or BAAB block"
     x, y, z, w = [t["aggregate"] for t in trials]
+    if order[0] > order[1]:
+        x, y, z, w = y, x, w, z
     delta = [y - x, z - w]
     detail = f"B − A paired tokens/s {delta[0]:+.2f}, {delta[1]:+.2f}. A range {min(x, w):.2f}–{max(x, w):.2f}, B range {min(y, z):.2f}–{max(y, z):.2f}."
     if delta[0] * delta[1] < 0:
         return detail + " insufficient evidence — inconsistent pairs"
-    if abs(median(delta)) <= max(abs(x - w), abs(y - z)):
-        return detail + " Tie within repeat variation."
     return (
         detail
-        + (" B" if median(delta) > 0 else " A")
-        + " had higher median throughput in this block."
+        + f" Median B − A {median(delta):+.2f} tokens/s, range {min(delta):+.2f} to {max(delta):+.2f}. Results are descriptive only pending tolerance and noise calibration."
     )
+
+
+def terminal(root):
+    try:
+        m = read(root / "trial.json")
+        if m.get("abort"):
+            return "aborted"
+        if m.get("incomplete") or "end" not in m:
+            return "incomplete"
+        return "complete"
+    except FileNotFoundError:
+        return "incomplete"
+    except (OSError, ValueError, AttributeError, TypeError):
+        return "invalid"
 
 
 def compare(roots, out):
@@ -233,6 +246,11 @@ def compare(roots, out):
             r = inspect(root, i < 2)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             r = dict(name=root.name, issues=["invalid capture " + str(exc)])
+        r["status"] = terminal(root)
+        if r["status"] == "complete" and "start" not in r:
+            r["status"] = "invalid"
+        if r["status"] != "complete":
+            r["issues"].append(r["status"])
         rows.append(r)
     result = (
         decide(rows)
@@ -240,7 +258,7 @@ def compare(roots, out):
         else "insufficient evidence — duplicate capture"
     )
     out.mkdir(mode=0o700, parents=True)
-    save(out / "summary.json", dict(result=result, rows=rows))
+    save(out / "summary.json", dict(metric_version=1, result=result, rows=rows))
     with (out / "timeline.csv").open("w") as stream:
         writer = csv.writer(stream)
         writer.writerow(["trial", "offset_ns", "event", "id", "value"])
@@ -249,6 +267,9 @@ def compare(roots, out):
     table = [
         [
             "Trial",
+            "Status",
+            "Fixture",
+            "Cache",
             "Reserve MiB",
             "Matched/N",
             "Truncated",
@@ -277,6 +298,8 @@ def compare(roots, out):
         table.append(
             [
                 r["name"],
+                r["status"],
+                *(r["settings"][::2][:2] if "settings" in r else ["—", "—"]),
                 str(r.get("reserve") if r.get("reserve") is not None else "—"),
                 f"{r['matched']}/{r['completed']}" if "matched" in r else "—",
                 str(r["truncated"]) if r.get("truncated") is not None else "—",
