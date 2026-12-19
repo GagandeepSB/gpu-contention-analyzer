@@ -138,7 +138,9 @@ clock is unavailable, use the telemetry-only record command above.
 on lead loss. Keep an operator present. Treat comparison output as descriptive
 until tolerances, noise and effective settings have been verified.
 
-Keep the probe visible. Set GPUCHECK_URL to your loopback HTTP API base including /v1 and optionally GPUCHECK_KEY in the environment. Use a server already running locally. Confirm its model fits before starting.
+Keep the probe visible. Live runs require four positive integer environment variables. Set `GPUCHECK_MIN_FREE_MIB` for the memory floor, `GPUCHECK_PRESSURE_MS` for the maximum sustained breach, `GPUCHECK_HEARTBEAT_MS` for telemetry age and `GPUCHECK_SILENCE_MS` for presentation silence. Choose device-specific limits before running. The controller checks the recorder, probe, journal and disk before granting each request a short dispatch lease. Killing the client leaves server cancellation unconfirmed.
+
+Set GPUCHECK_URL to your loopback HTTP API base including /v1 and optionally GPUCHECK_KEY in the environment. Use a server already running locally. Confirm its model fits before starting.
 
 ```sh
 python3 lab.py run runs/short --build build-native --hz 164.956 \
@@ -163,7 +165,7 @@ python3 lab.py compare runs/idle1 runs/idle2 runs/a1 runs/b1 runs/b2 runs/a2 --o
 
 Read report.md for exclusions, trials.csv for the table, summary.json for latency, gaps, discards and incidents, and timeline.csv for measured events relative to phase start. Request end values are server token counts. The first-content and decode columns summarize completed requests. Aggregate throughput includes dispatch overhead and idle time. Missing usage leaves token-count rates blank.
 
-The report compares each run to both idle references using the overhead limits above. It shows both paired changes and the range of each configuration. Opposite signs are inconclusive. A median change within the larger repeat range is a tie. These are exploratory comparisons with two repeats per setting. Confirm visibility, actual server settings, identical hardware and graphics logs separately before using a result. No process is launched to change the reserve.
+The report compares each run to both idle references using the overhead limits above. It shows both paired changes and the range of each configuration. Opposite signs are inconclusive. Results remain descriptive until tolerance and baseline noise are calibrated. These are exploratory comparisons with two repeats per setting. Confirm visibility, actual server settings, identical hardware and graphics logs separately before using a result. No process is launched to change the reserve.
 
 ```text
 NVML and procfs -> recorder -> telemetry/

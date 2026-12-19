@@ -24,12 +24,18 @@ class Comparison(unittest.TestCase):
             )
         ]
 
+    def test_reverse_block(self):
+        rows = self.block([13, 10, 10, 12])
+        for row, reserve in zip(rows[2:], [640, 480, 480, 640]):
+            row["reserve"] = reserve
+        self.assertIn("Median B − A +2.50", decide(rows))
+
     def test_pairs(self):
         rows = self.block([10, 12, 13, 10])
-        self.assertIn("B had higher", decide(rows))
+        self.assertIn("descriptive only", decide(rows))
         rows[-1]["start"] = 0
         self.assertIn("unordered", decide(rows))
-        self.assertIn("Tie", decide(self.block([10, 11, 12, 12])))
+        self.assertIn("descriptive only", decide(self.block([10, 11, 12, 12])))
         self.assertIn("inconsistent", decide(self.block([10, 12, 9, 10])))
         rows = self.block([10, 12, 13, 10])
         rows[-1]["gap_ms"]["p99"] = 20
