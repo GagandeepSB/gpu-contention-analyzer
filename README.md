@@ -2,4 +2,126 @@
 
 # GPU Contention Analyzer
 
-Created in [T3 Code](https://t3.codes).
+Record Linux GPU and host memory readings around a stutter. Replay the trace
+offline to find sustained low GPU memory. An incident does not establish cause.
+
+## Try synthetic data
+
+Use CMake 3.20+, Make, a C++20 compiler, pkg-config, json-c 0.15+ development
+files and Python 3.9+. The native build also needs wayland-scanner, wayland-protocols and Wayland client development
+files unless you set `-DWAYLAND=OFF`. The NVIDIA driver is optional.
+Tested on Omarchy with GCC 16.2, CMake 4.5.1, json-c 0.19 and Python 3.14.
+
+```sh
+cmake -S . -B build -DBUILD_TESTING=ON
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+build/gpucheck doctor
+build/gpucheck record --backend fake --duration 4 --out runs/smoke
+build/gpucheck report runs/smoke
+```
+
+The synthetic clock advances without sleeping. Expect 40 samples and one
+alert at 1.000 s with recovery at 3.100 s. Choose a new output directory for
+each recording. Reports can be regenerated. Keep the source tree in place
+because the binary invokes the reporting script from the checkout.
+
+## Observe device 0
+
+```sh
+build/gpucheck record --backend nvml --duration 30 --out runs/desktop
+build/gpucheck report runs/desktop
+```
+
+The recorder reads NVML every 100 ms and procfs once per second. It never
+starts a workload. For a comparison, record a quiet desktop and ordinary
+user-started activity separately. Keep model residency and settings fixed.
+Repeat each condition and compare the spread before interpreting differences.
+Use `nvidia-smi --query-gpu=memory.free,power.draw --format=csv -l 1` as
+a coarse cross-check. Both tools use the same driver.
+
+Use `--threshold-mib 512` to set the warning threshold from 1 to 767 MiB.
+An incident opens after one continuous second strictly below the threshold.
+Recovery requires two seconds strictly above 768 MiB. Missing data or a
+gap over 300 ms resets the timer and leaves open incidents unresolved.
+These defaults are illustrative. They do not guarantee desktop responsiveness.
+
+## Trace files
+
+```text
+fake clock + sample  ─┐
+                      ├─> C++ recorder ─> manifest.json + events.jsonl
+NVML + procfs ────────┘                          |
+                                       Python offline report
+                                                 |
+                                      summary.json + report.md
+```
+
+Synthetic filenames start with `synthetic-`. Each v1 JSON line holds one
+sample. The source is fake or nvml. Sequence numbers start at zero.
+The fields t_ns and end_ns use nanoseconds since the monotonic start.
+GPU memory fields use bytes, power uses milliwatts, temperature uses Celsius
+and utilization uses percent. Driver utilization windows may overlap.
+Host fields include available_bytes and swap_in_pages and swap_out_pages
+since the prior host sample. Null readings carry an error or baseline reason.
+The raw trace stays local. Reports omit arbitrary strings from the trace.
+
+The writer flushes each line and skips missed deadlines. The manifest tracks
+skips and completion. Ctrl+C and the event file cap of 256 MiB by default
+leave incomplete runs. Override the cap with `--max-bytes`. Without a
+completed manifest, replay ignores an unfinished last line. Invalid interior
+lines fail with a line number. Completion describes file integrity only.
+Check missing readings even on a complete run.
+
+## Verification and limits
+
+For CPU-only testing add `-DNVML=OFF -DWAYLAND=OFF` to the configure command.
+For a separate sanitizer build use a new directory and
+`-DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"`.
+The enabled NVML lane tests a mock driver without requiring GPU hardware.
+NVML signatures and units follow the NVIDIA go-nvml API 13 header.
+The temperature query uses the legacy driver entry point.
+
+This prototype supports one GPU by index. It uses a single synchronous writer
+and the full trace for incident history. It has no live alerts, separate
+incident clips or automatic tuning. Slow writes can skip samples.
+It does not identify other workloads or certify an idle baseline.
+
+## Example from the four-second synthetic demo
+
+### SYNTHETIC recording (complete)
+
+40 samples, 0 missing GPU memory readings, 0 gaps over 300 ms.
+Minimum free GPU memory was 500.0 MiB.
+Minimum available host memory was unavailable.
+Incident count below 512 MiB for at least one second = 1.
+- Low at 0.000 s, alert at 1.000 s, recovered at 3.100 s.
+
+Observation only. This recording cannot establish the cause of a stutter.
+
+## Measure presentation
+
+Keep the animated bar visible on one display. Substitute its fixed refresh
+rate below. Omit `--hz` for VRR or unknown refresh. In that case only timing
+distributions are meaningful. Keep the scene and power profile stable.
+
+```sh
+python3 lab.py idle runs/reference --hz 60 --probe-only
+python3 lab.py idle runs/desktop --hz 60
+python3 lab.py overhead runs/reference runs/desktop
+```
+
+Each run lasts 60 seconds. Repeat both with normal applications open.
+The trial file records CPU seconds, peak RSS in KiB, power profile and
+one-minute load average. The overhead check flags a p99 gap increase over
+20% or a rise over one percentage point in gaps above two periods.
+These exploratory limits need calibration against repeated idle trials.
+
+The probe uses frame callbacks for pacing and presentation feedback for
+timing. Each submission has a local ID and a monotonic commit timestamp.
+Feedback records output, refresh period, receipt and presentation in
+nanoseconds. Zero presentation means discarded. Missing feedback stays
+unresolved. Output IDs are local to each connection. The analyzer uses
+nearest-rank percentiles and sorts by presentation time. It cannot verify
+visibility or infer desktop-wide latency. If the protocol or monotonic
+clock is unavailable, use the telemetry-only record command above.

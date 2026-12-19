@@ -1,0 +1,113 @@
+import json
+import math
+
+from capture import save
+
+
+def percentile(values, p):
+    return sorted(values)[math.ceil(len(values) * p / 100) - 1] if values else None
+
+
+def distribution(values):
+    return {"n": len(values), **{f"p{p}": percentile(values, p) for p in (50, 95, 99)}}
+
+
+def frames(rows, start, end, hz):
+    commits = {}
+    feedback = {}
+    for row in rows:
+        if any(type(x) is not int or not 0 <= x < 2**63 for x in row.values()):
+            raise ValueError("invalid frame field")
+        i = row["id"]
+        target = commits if "commit_ns" in row else feedback
+        if i in target:
+            raise ValueError("duplicate frame ID")
+        target[i] = row
+    if feedback.keys() - commits.keys() or set(commits) != set(range(len(commits))):
+        raise ValueError("unmatched frame ID")
+    visible = []
+    lat = []
+    outputs = set()
+    discarded = unresolved = 0
+    periods = []
+    for i, c in commits.items():
+        t = c["commit_ns"]
+        if not start <= t < end:
+            continue
+        f = feedback.get(i)
+        if f is None:
+            unresolved += 1
+            continue
+        at = f["present_ns"]
+        if not at:
+            discarded += 1
+            continue
+        if at < t or at > f["received_ns"]:
+            raise ValueError("presentation clock mismatch")
+        if at >= end:
+            continue
+        visible.append(at)
+        lat.append((at - t) / 1e6)
+        outputs.add(f["output"])
+        periods.append(f["refresh_ns"])
+    visible.sort()
+    gaps = [(b - a) / 1e6 for a, b in zip(visible, visible[1:])]
+    tail = (end - (visible[-1] if visible else start)) / 1e6
+    reasons = []
+    if len(outputs) != 1 or 0 in outputs:
+        reasons.append("output changed or unknown")
+    if not gaps:
+        reasons.append("no presentation gaps")
+    if tail > 500 or (visible and visible[0] - start > 500000000):
+        reasons.append("boundary stall")
+    if gaps and max(gaps) > 500:
+        reasons.append("presentation stalled over 500 ms")
+    if unresolved:
+        reasons.append("unresolved frames")
+    if not hz:
+        reasons.append("variable or unknown refresh")
+    elif any(abs(x * hz / 1e9 - 1) > 0.02 for x in periods):
+        reasons.append("refresh mismatch")
+    return dict(
+        max_gap_ms=max(gaps, default=None),
+        gap_ms=distribution(gaps),
+        latency_ms=distribution(lat),
+        discarded=discarded,
+        discard_fraction=discarded / max(1, len(visible) + discarded),
+        unresolved=unresolved,
+        terminal_ms=tail,
+        long_fraction=sum(x > 2000 / hz for x in gaps) / len(gaps)
+        if hz and gaps
+        else None,
+        reasons=reasons,
+    )
+
+
+def analyze(root):
+    m = json.loads((root / "trial.json").read_text())
+    if "end" not in m:
+        raise ValueError("capture has no end marker")
+    if m["clock"] != "CLOCK_MONOTONIC":
+        raise ValueError("unsupported clock")
+    with (root / "frames.jsonl").open() as f:
+        stats = frames(
+            map(json.loads, f),
+            m.get("phase_start", m["start"]),
+            m.get("phase_end", m["end"]),
+            m["hz"],
+        )
+    if m["incomplete"]:
+        stats["reasons"].append("interrupted")
+    save(root / "frames.json", stats)
+    return stats
+
+
+def effect(a, b):
+    if a["reasons"] or b["reasons"]:
+        return "insufficient evidence"
+    return (
+        "material change"
+        if b["gap_ms"]["p99"] > 1.2 * a["gap_ms"]["p99"]
+        or b["long_fraction"] - a["long_fraction"] > 0.01
+        else "within exploratory limits"
+    )

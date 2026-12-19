@@ -1,0 +1,185 @@
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+
+def integer(value):
+    return type(value) is int and 0 <= value < 2**63
+
+
+def samples(path, complete):
+    last = -1
+    with path.open("rb") as stream:
+        for seq, line in enumerate(stream):
+            try:
+                if not line.endswith(b"\n") and not complete:
+                    break
+                row = json.loads(line)
+                if not isinstance(row, dict) or not all(
+                    integer(row[k]) for k in ("seq", "v", "t_ns")
+                ):
+                    raise ValueError("invalid header")
+                if row["v"] != 1 or row["seq"] != seq or row["t_ns"] <= last:
+                    raise ValueError("version, sequence or clock mismatch")
+                if row["kind"] != "sample" or row["source"] != (
+                    "fake" if path.name.startswith("synthetic-") else "nvml"
+                ):
+                    raise ValueError("wrong sample source")
+                if row["free_bytes"] is None:
+                    if not isinstance(row["error"], str) or not row["error"]:
+                        raise ValueError("missing reason")
+                elif not integer(row["free_bytes"]) or row["error"] is not None:
+                    raise ValueError("invalid memory reading")
+                for key in (
+                    "available_bytes",
+                    "temperature_c",
+                    "gpu_busy_pct",
+                    "memory_busy_pct",
+                    "power_mw",
+                    "total_bytes",
+                    "used_bytes",
+                    "swap_in_pages",
+                    "swap_out_pages",
+                ):
+                    if row.get(key) is not None and not integer(row[key]):
+                        raise ValueError(f"line {seq + 1}: invalid {key}")
+                if not integer(row["end_ns"]) or row["end_ns"] < row["t_ns"]:
+                    raise ValueError("invalid sample interval")
+                if any(
+                    (row.get(k) or 0) > 100 for k in ("gpu_busy_pct", "memory_busy_pct")
+                ):
+                    raise ValueError("invalid utilization")
+                last = row["t_ns"]
+                yield row
+            except (ValueError, KeyError) as exc:
+                raise ValueError(f"line {seq + 1}: invalid sample") from exc
+
+
+class Pressure:
+    def __init__(self, threshold):
+        self.threshold = threshold
+        self.incidents = []
+        self.since = None
+        self.last = None
+
+    def update(self, t, free):
+        active = bool(self.incidents and self.incidents[-1]["end_ns"] is None)
+        if self.last is not None and t - self.last > 300_000_000:
+            self.since = None
+        self.last = t
+        if free is None or not (
+            free > 768 * 1048576 if active else free < self.threshold
+        ):
+            self.since = None
+            return
+        if self.since is None:
+            self.since = t
+        duration = t - self.since
+        if active and duration >= 2_000_000_000:
+            self.incidents[-1]["end_ns"] = t
+            self.since = None
+        elif not active and duration >= 1_000_000_000:
+            self.incidents.append(dict(start_ns=self.since, alert_ns=t, end_ns=None))
+            self.since = None
+
+
+def publish(path, text):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
+        out.write(text)
+    Path(out.name).replace(path)
+
+
+def report(root):
+    fake = (root / "synthetic-events.jsonl").exists()
+    prefix = "synthetic-" if fake else ""
+    manifest = root / (prefix + "manifest.json")
+    meta = json.loads(manifest.read_text()) if manifest.exists() else {}
+    complete = (
+        meta.get("incomplete") is False
+        and meta.get("simulated") is fake
+        and meta.get("v") == 1
+        and meta.get("clock") == "CLOCK_MONOTONIC"
+    )
+    threshold = meta.get("threshold_mib", 512)
+    if not integer(threshold) or not 0 < threshold < 768:
+        raise ValueError("bad threshold")
+    pressure = Pressure(threshold * 1048576)
+    count = missing = 0
+    minimum = None
+    host_min = None
+    missing_power = 0
+    gaps = 0
+    last = None
+    for row in samples(root / (prefix + "events.jsonl"), complete):
+        if last is not None and row["t_ns"] - last > 300_000_000:
+            gaps += 1
+        last = row["t_ns"]
+        if not fake and row.get("power_mw") is None:
+            missing_power += 1
+        available = row.get("available_bytes")
+        if available is not None:
+            host_min = available if host_min is None else min(host_min, available)
+        pressure.update(row["t_ns"], row["free_bytes"])
+        if row["free_bytes"] is not None:
+            minimum = (
+                row["free_bytes"]
+                if minimum is None
+                else min(minimum, row["free_bytes"])
+            )
+        count += 1
+        missing += row["free_bytes"] is None
+    complete = complete and count > 0 and count == meta.get("samples")
+    summary = dict(
+        incidents=pressure.incidents,
+        gaps=gaps,
+        min_available_bytes=host_min,
+        missing_power=None if fake else missing_power,
+        threshold_mib=threshold,
+        min_free_bytes=minimum,
+        simulated=fake,
+        incomplete=not complete,
+        samples=count,
+        missing=missing,
+    )
+    label = "SYNTHETIC" if fake else "DEVICE"
+    status = "complete" if complete else "INCOMPLETE"
+
+    def mib(value):
+        return "unavailable" if value is None else f"{value / 1048576:.1f} MiB"
+
+    lines = [
+        f"# {label} recording ({status})",
+        "",
+        f"{count} samples, {missing} missing GPU memory readings, {gaps} gaps over 300 ms.",
+        f"Minimum free GPU memory was {mib(minimum)}.",
+        f"Minimum available host memory was {mib(host_min)}.",
+        f"Incident count below {threshold} MiB for at least one second = {len(pressure.incidents)}.",
+    ]
+    if not fake:
+        lines.append(f"Missing power readings = {missing_power}.")
+    for incident in pressure.incidents:
+        end = incident["end_ns"]
+        recovery = (
+            "recovery unconfirmed" if end is None else f"recovered at {end / 1e9:.3f} s"
+        )
+        lines.append(
+            f"- Low at {incident['start_ns'] / 1e9:.3f} s, alert at {incident['alert_ns'] / 1e9:.3f} s, {recovery}."
+        )
+    lines.extend(
+        [
+            "",
+            "Observation only. This recording cannot establish the cause of a stutter.",
+        ]
+    )
+    text = "\n".join(lines) + "\n"
+    publish(root / (prefix + "summary.json"), json.dumps(summary, indent=2) + "\n")
+    publish(root / (prefix + "report.md"), text)
+    print(text, end="")
+
+
+if __name__ == "__main__":
+    try:
+        report(Path(sys.argv[1]))
+    except (OSError, ValueError, AttributeError) as e:
+        sys.exit(str(e))
