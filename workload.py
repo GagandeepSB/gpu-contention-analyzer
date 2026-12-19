@@ -230,6 +230,15 @@ def supervised(w, a, deadline):
     return dict(launched=launched, **result)
 
 
+def observe(watchdog, until):
+    while True:
+        watchdog.check()
+        remaining = until - now()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.05, remaining / 1e9))
+
+
 def run(a):
     policy = limits()
     if a.seconds < 120:
@@ -238,7 +247,7 @@ def run(a):
         raise ValueError("set GPUCHECK_URL")
     if a.cache == "cold" and not a.restart:
         raise ValueError("cold first request requires an operator-confirmed restart")
-    with capture(a.root, a.build, a.seconds + 45, a.hz) as (m, check_graphics):
+    with capture(a.root, a.build, a.seconds + 155, a.hz) as (m, check_graphics):
         m.update(
             model=a.model,
             fixture=a.fixture,
@@ -264,9 +273,12 @@ def run(a):
             (a.root / "requests.jsonl").open("w") as log,
         ):
             try:
-                w.check()
+                m["idle"] = now()
+                save(a.root / "trial.json", m)
+                observe(w, m["idle"] + 60 * 10**9)
                 m["warmup"] = now()
                 save(a.root / "trial.json", m)
+                dispatched = 0
                 cold = a.cache == "cold"
                 for phase, duration in [("warmup", 30), ("inference", a.seconds)]:
                     start = now()
@@ -279,6 +291,9 @@ def run(a):
                         if w.low is not None:
                             time.sleep(0.05)
                             continue
+                        if dispatched >= 120:
+                            raise RuntimeError("request cap reached before phase end")
+                        dispatched += 1
                         result = supervised(w, a, deadline)
                         label = "cold" if cold else phase
                         cold = False
@@ -297,6 +312,13 @@ def run(a):
                                 time.sleep(0.05)
                             break
                 m["recovery"] = now()
+                save(a.root / "trial.json", m)
+                observe(w, m["recovery"] + 60 * 10**9)
+                m["recovery_end"] = now()
+            except KeyboardInterrupt:
+                m["abort"] = "interrupted"
+                m["server_cancellation"] = "unconfirmed"
+                raise
             except RuntimeError as exc:
                 m["abort"] = str(exc)
                 raise

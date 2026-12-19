@@ -5,7 +5,7 @@ import json
 from statistics import median
 
 from capture import save
-from frames import analyze, distribution, effect
+from frames import analyze, distribution, effect, frames
 from report import Pressure, integer, samples
 
 
@@ -150,6 +150,22 @@ def inspect(root, idle):
         **f,
     )
     if not idle:
+        if "idle" in m:
+            if not (
+                m["start"] <= m["idle"] <= m["warmup"] - 60e9
+                and end <= m["recovery"] <= m["recovery_end"] - 60e9
+                and m["recovery_end"] <= m["end"]
+            ):
+                issues.append("incomplete idle or recovery")
+            else:
+                for phase, stop in (("idle", "warmup"), ("recovery", "recovery_end")):
+                    with (root / "frames.jsonl").open() as stream:
+                        data[phase] = frames(
+                            map(json.loads, stream), m[phase], m[stop], m["hz"]
+                        )
+                    issues.extend(
+                        f"{phase} {reason}" for reason in data[phase]["reasons"]
+                    )
         data["reserve"] = m["reserve"]
         if (
             not m.get("precision")
@@ -190,8 +206,10 @@ def inspect(root, idle):
     return data
 
 
-def decide(rows):
+def decide(rows, metrics=None):
     a, b, *trials = rows
+    if len(trials) != 4:
+        return "insufficient evidence — four trials required per block"
     if any(r["issues"] for r in rows):
         return "insufficient evidence — see exclusions"
     if any(r["environment"] != a["environment"] for r in rows) or any(
@@ -203,6 +221,14 @@ def decide(rows):
     if any(effect(x, y) != "within exploratory limits" for x, y in [(a, b), (b, a)]):
         return "insufficient evidence — unstable idle"
     for t in trials:
+        if "idle" in t:
+            if any(
+                effect(ref, t["idle"]) != "within exploratory limits" for ref in (a, b)
+            ):
+                t["issues"].append("degraded trial idle")
+            for phase, window in (("measured", t), ("recovery", t["recovery"])):
+                if effect(t["idle"], window) != "within exploratory limits":
+                    t["issues"].append(phase + " outside trial idle limits")
         if any(effect(ref, t) != "within exploratory limits" for ref in (a, b)):
             t["issues"].append("outside exploratory desktop limits")
     if any(t["issues"] for t in trials):
@@ -210,12 +236,19 @@ def decide(rows):
     if any(left["end"] > right["start"] for left, right in zip(rows, rows[1:])):
         return "insufficient evidence — overlapping or unordered captures"
     order = [t["reserve"] for t in trials]
-    if len(order) != 4 or order[0] == order[1] or order != order[::-1]:
+    if order[0] == order[1] or order != order[::-1]:
         return "insufficient evidence — supply one chronological ABBA or BAAB block"
     x, y, z, w = [t["aggregate"] for t in trials]
     if order[0] > order[1]:
         x, y, z, w = y, x, w, z
     delta = [y - x, z - w]
+    if metrics is not None:
+        metrics.update(
+            delta_tokens_s=delta,
+            median_tokens_s=median(delta),
+            range_tokens_s=[min(delta), max(delta)],
+            reserve_mib=sorted(set(order)),
+        )
     detail = f"B − A paired tokens/s {delta[0]:+.2f}, {delta[1]:+.2f}. A range {min(x, w):.2f}–{max(x, w):.2f}, B range {min(y, z):.2f}–{max(y, z):.2f}."
     if delta[0] * delta[1] < 0:
         return detail + " insufficient evidence — inconsistent pairs"
@@ -223,6 +256,19 @@ def decide(rows):
         detail
         + f" Median B − A {median(delta):+.2f} tokens/s, range {min(delta):+.2f} to {max(delta):+.2f}. Results are descriptive only pending tolerance and noise calibration."
     )
+
+
+def blocks(rows):
+    reports = []
+    for i in range(2, len(rows), 4):
+        trials = rows[i : i + 4]
+        report = dict(trials=[t["name"] for t in trials])
+        settings = trials[0].get("settings")
+        if settings and all(t.get("settings") == settings for t in trials):
+            report.update(fixture=settings[0], cache=settings[2])
+        report["result"] = decide(rows[:2] + trials, report)
+        reports.append(report)
+    return reports
 
 
 def terminal(root):
@@ -252,13 +298,30 @@ def compare(roots, out):
         if r["status"] != "complete":
             r["issues"].append(r["status"])
         rows.append(r)
-    result = (
-        decide(rows)
-        if len(set(p.resolve() for p in roots)) == len(rows)
-        else "insufficient evidence — duplicate capture"
-    )
+    reports = []
+    if len(set(p.resolve() for p in roots)) != len(rows) or len(
+        {r["name"] for r in rows}
+    ) != len(rows):
+        result = "insufficient evidence — duplicate capture"
+    elif any(
+        "end" in left and "start" in right and left["end"] > right["start"]
+        for left, right in zip(rows, rows[1:])
+    ):
+        result = "insufficient evidence — overlapping or unordered captures"
+    else:
+        reports = blocks(rows)
+        result = (
+            "\n\n".join(
+                f"{r.get('fixture', 'unknown')} / {r.get('cache', 'unknown')} ({', '.join(r['trials'])}) — {r['result']}"
+                for r in reports
+            )
+            or "insufficient evidence — no trials"
+        )
     out.mkdir(mode=0o700, parents=True)
-    save(out / "summary.json", dict(metric_version=1, result=result, rows=rows))
+    save(
+        out / "summary.json",
+        dict(metric_version=1, result=result, rows=rows, blocks=reports),
+    )
     with (out / "timeline.csv").open("w") as stream:
         writer = csv.writer(stream)
         writer.writerow(["trial", "offset_ns", "event", "id", "value"])

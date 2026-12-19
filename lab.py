@@ -2,7 +2,7 @@ import argparse
 import json
 from pathlib import Path
 
-from capture import capture
+from capture import DisplayError, capture
 from compare import compare
 from frames import analyze, effect
 from plan import dry_run
@@ -63,4 +63,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except DisplayError as exc:
+        raise SystemExit(str(exc)) from None

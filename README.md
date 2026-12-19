@@ -111,6 +111,8 @@ Keep the animated bar visible on one display. Substitute its fixed refresh
 rate below. Omit `--hz` for VRR or unknown refresh. In that case only timing
 distributions are meaningful. Keep the scene and power profile stable.
 
+On Hyprland, capture checks that the session is unlocked and the focused display is awake at start and finish. If verification fails, check `hyprctl -j locked` and `hyprctl -j monitors` in the active session. Waking a monitor alone leaves the lock screen in place. Other compositors rely on presentation feedback.
+
 ```sh
 python3 lab.py idle runs/reference --hz 60 --probe-only
 python3 lab.py idle runs/desktop --hz 60
@@ -153,11 +155,11 @@ A response that reaches the token limit fails even if its text matches. Matched/
 
 A worker streams one request at a time with a 10 s socket timeout and a 15 s overall limit. The supervisor stops dispatch on low memory and cancels on sustained pressure, stale samples or stalled presentation. Disconnecting cannot guarantee server cancellation or driver recovery.
 
-The default is 30 s warmup, 120 s measured and about 14 s recovery. After manually restarting the server, use --cache cold --confirm-manual-restart to label the first request separately. Only warmed requests enter steady-state results. Record --reserve in MiB only when verified. These flags never change server settings. Request timestamps are absolute monotonic nanoseconds. Raw replies and authorization headers stay out of the logs.
+The default is 60 s idle, 30 s warmup, 120 s measured and 60 s recovery. A trial stops early if it exhausts its 120-request budget. After manually restarting the server, use --cache cold --confirm-manual-restart to label the first request separately. Only warmed requests enter steady-state results. Record --reserve in MiB only when verified. These flags never change server settings. Request timestamps are absolute monotonic nanoseconds. Raw replies and authorization headers stay out of the logs.
 
 ### Compare one reserve change
 
-Use two 60-second idle captures with telemetry and four independent runs on the same boot. Keep the probe on the same output. Verify the reserve option in your server version first. Manually select stock A, higher B, repeat B, then return to A. Supply the effective `--reserve` in MiB, `--context` in tokens and `--precision` for each run. Hold the model, fixture, cache protocol, power profile and scene fixed. Run each fixture as its own block.
+Use two 60-second idle captures with telemetry and four independent runs on the same boot. Keep the probe on the same output. Verify the reserve option in your server version first. Manually select stock A, higher B, repeat B, then return to A. Supply the effective `--reserve` in MiB, `--context` in tokens and `--precision` for each run. Hold the model, fixture, cache protocol, power profile and scene fixed. Run each fixture as its own block. Append additional chronological groups of four trials to compare multiple blocks separately. Give each directory a unique name.
 
 ```sh
 python3 lab.py compare runs/idle1 runs/idle2 runs/a1 runs/b1 runs/b2 runs/a2 --out runs/comparison
