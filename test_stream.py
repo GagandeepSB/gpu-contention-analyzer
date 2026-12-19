@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from compare import requests
 from graphics import graphics
 from workload import Watchdog, now, request, supervised
 
@@ -19,6 +20,11 @@ class Mock(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         mode = body["model"]
         self.server.body = body
+        if mode == "redirect":
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.end_headers()
+            return
         self.send_response(500 if mode == "error" else 200)
         self.end_headers()
         if mode == "timeout":
@@ -33,9 +39,25 @@ class Mock(BaseHTTPRequestHandler):
         elif mode == "wrong":
             parts = ["285"]
         for text in parts:
-            data = json.dumps({"choices": [{"delta": {"content": text}}]})
-            self.wfile.write(b"da")
-            self.wfile.write(("ta: " + data + "\r\n\r\n").encode())
+            event = {"choices": [{"delta": {"content": text}}]}
+            if mode == "utf8":
+                event["note"] = "café"
+            data = json.dumps(event, ensure_ascii=mode != "utf8")
+            if mode == "multiline":
+                split = data.index(":", data.index("choices")) + 1
+                self.wfile.write(("data: " + data[:split] + "\r\n").encode())
+                self.wfile.write(("data: " + data[split:] + "\r\n\r\n").encode())
+            elif mode == "malformed":
+                self.wfile.write(b"data: {bad json}\n\n")
+                return
+            elif mode == "utf8" and text == "":
+                wire = ("data: " + data + "\r\n\r\n").encode()
+                split = wire.index("é".encode()) + 1
+                self.wfile.write(wire[:split])
+                self.wfile.write(wire[split:])
+            else:
+                self.wfile.write(b"da")
+                self.wfile.write(("ta: " + data + "\r\n\r\n").encode())
         if mode == "length":
             self.wfile.write(
                 b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
@@ -69,6 +91,8 @@ class Client(unittest.TestCase):
                     [m["role"] for m in server.body["messages"]],
                     ["user", "assistant", "user"],
                 )
+                for mode in ("utf8", "multiline"):
+                    self.assertTrue(request(url, mode, "short", 2)["correct"])
                 self.assertFalse(request(url, "wrong", "coding", 2)["correct"])
                 clipped = request(url, "length", "short", 2)
                 self.assertTrue(clipped["truncated"])
@@ -80,6 +104,8 @@ class Client(unittest.TestCase):
                 self.assertIsNone(request(url, "none", "short", 2)["tokens"])
                 for mode in ("broken", "error"):
                     self.assertRaises(ValueError, request, url, mode, "short", 2)
+                self.assertRaises(ValueError, request, url, "malformed", "short", 2)
+                self.assertRaises(ValueError, request, url, "redirect", "short", 2)
                 self.assertRaises(TimeoutError, request, url, "timeout", "short", 0.05)
             finally:
                 server.shutdown()
@@ -87,6 +113,34 @@ class Client(unittest.TestCase):
         self.assertRaises(
             ValueError, request, "https://example.com", "test", "short", 2
         )
+
+    def test_request_timing_metrics(self):
+        start = 100_000_000
+        clock = start
+
+        def events(response):
+            nonlocal clock
+            clock = 110_000_000
+            yield {"choices": [{"delta": {"role": "assistant"}}]}
+            clock = 350_000_000
+            yield {"choices": [{"delta": {"content": "391"}}]}
+            clock = 1_100_000_000
+            yield {"usage": {"completion_tokens": 20}}
+
+        with (
+            patch("workload.now", side_effect=lambda: clock),
+            patch("workload.stream", events),
+            patch("workload.http.client.HTTPConnection") as connection,
+        ):
+            connection.return_value.getresponse.return_value.status = 200
+            row = request("http://127.0.0.1", "mock", "short", 2)
+        row["phase"] = "inference"
+        issues = []
+        warmup = dict(phase="warmup", end=90_000_000)
+        result = requests([warmup, row], start, 1_100_000_000, issues)
+        self.assertEqual(result["first_ms"]["p50"], 250)
+        self.assertEqual(result["e2e"], 20)
+        self.assertEqual(issues, [])
 
     def test_graphics(self):
         meta = {}

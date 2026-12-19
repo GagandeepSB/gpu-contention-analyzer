@@ -1,9 +1,11 @@
 import argparse
+import json
 from pathlib import Path
 
 from capture import capture
 from compare import compare
 from frames import analyze, effect
+from plan import dry_run
 from workload import run
 
 
@@ -39,7 +41,13 @@ def main():
     s.add_argument("idle", type=Path, nargs=2)
     s.add_argument("trials", type=Path, nargs="+")
     s.add_argument("--out", type=Path, required=True)
+    sub.add_parser("plan").add_argument("path", type=Path)
     a = parser.parse_args()
+    if a.command == "plan":
+        try:
+            return print(json.dumps(dry_run(a.path), indent=2))
+        except ValueError as exc:
+            parser.error(str(exc))
     if a.command == "compare":
         return compare(a.idle + a.trials, a.out)
     if a.command == "idle":

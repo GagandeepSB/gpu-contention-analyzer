@@ -134,6 +134,10 @@ clock is unavailable, use the telemetry-only record command above.
 
 ### Replay a local model
 
+**Supervised experiments only.** The live runner lacks independent shutdown
+on lead loss. Keep an operator present. Treat comparison output as descriptive
+until tolerances, noise and effective settings have been verified.
+
 Keep the probe visible. Set GPUCHECK_URL to your loopback HTTP API base including /v1 and optionally GPUCHECK_KEY in the environment. Use a server already running locally. Confirm its model fits before starting.
 
 ```sh
@@ -169,3 +173,28 @@ loopback SSE -> supervised worker -> requests.jsonl
 ```
 
 The supervisor reads local files directly. During capture it follows current-boot kernel messages through journalctl for NVIDIA Xid, GPU hang, reset and DRM error patterns. A match stops dispatch. Only the monitor status is saved. An unavailable monitor excludes the trial from configuration selection. Restricted journal visibility can hide events. Check compositor logs and server restarts separately. Run directories contain local metadata. Review all exports before sharing.
+
+## Check a plan offline
+
+Run `python3 lab.py plan plans/example.json` from the checkout. Version 1
+expands one A–B–B–A block per fixture without contacting a server or writing
+a trial. A and B are labels. The example budgets 960 requests and 1 GiB of
+traces across eight trials. Phase times total 36–56 minutes before setup,
+manual restarts and cooldowns. These limits describe the plan only. The
+experimental live runner does not consume or enforce it.
+
+Run `sh archive.sh` to checksum and test a fresh source archive of HEAD.
+The printed directory contains the archive, SHA256SUMS, extracted demo,
+plan.json and demo.txt. The scan flags common private paths and credentials.
+Review all files and licensing manually before distributing anything.
+
+## Sample schema v1
+
+Each trace line is a JSON object. The recorder writes `v=1`, `kind=sample`,
+`source` (fake or nvml), increasing `seq` from zero, and monotonic offsets
+`t_ns` and `end_ns` relative to the manifest origin. A missing `free_bytes`
+reading uses JSON null with a nonempty `error`. A successful reading has
+a null error. Optional readings include GPU utilization in percent, power
+in milliwatts, temperature in Celsius, host memory in bytes and cumulative
+swap counters in pages. Missing readings are unknown. Replay rejects
+unsupported versions and non-increasing sample times. See [release checks](RELEASE.md).
