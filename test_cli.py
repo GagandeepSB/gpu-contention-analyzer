@@ -80,6 +80,22 @@ class Replay(unittest.TestCase):
         self.events.write_bytes(b"{}\n{")
         self.assertIn("line 1", run("report", self.root, ok=False))
 
+    def test_dropped(self):
+        self.trace([500] * 12)
+        lines = self.events.read_text().splitlines(keepends=True)
+        self.events.write_text("".join(lines[:5] + lines[6:]))
+        (self.root / "synthetic-manifest.json").write_text(
+            json.dumps({"dropped": 1, "samples": 11})
+        )
+        result = self.report()
+        self.assertTrue(result["incomplete"])
+        self.assertEqual(result["dropped"], 1)
+        self.assertEqual(result["incidents"], [])
+        (self.root / "synthetic-manifest.json").write_text(
+            json.dumps({"dropped": 2, "samples": 11})
+        )
+        self.assertIn("drop count mismatch", run("report", self.root, ok=False))
+
     def test_pressure(self):
         for v in [[900] * 11, [500] * 10, [512] * 11, [500] * 6 + [None] + [500] * 10]:
             self.trace(v)
