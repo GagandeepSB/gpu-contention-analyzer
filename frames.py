@@ -46,19 +46,19 @@ def frames(rows, start, end, hz):
             raise ValueError("presentation clock mismatch")
         if at >= end:
             continue
-        visible.append(at)
+        visible.append((at, f["output"], f["refresh_ns"]))
         lat.append((at - t) / 1e6)
         outputs.add(f["output"])
         periods.append(f["refresh_ns"])
     visible.sort()
-    gaps = [(b - a) / 1e6 for a, b in zip(visible, visible[1:])]
-    tail = (end - (visible[-1] if visible else start)) / 1e6
+    gaps = [(b[0] - a[0]) / 1e6 for a, b in zip(visible, visible[1:]) if a[1:] == b[1:]]
+    tail = (end - (visible[-1][0] if visible else start)) / 1e6
     reasons = []
     if len(outputs) != 1 or 0 in outputs:
         reasons.append("output changed or unknown")
     if not gaps:
         reasons.append("no presentation gaps")
-    if tail > 500 or (visible and visible[0] - start > 500000000):
+    if tail > 500 or (visible and visible[0][0] - start > 500000000):
         reasons.append("boundary stall")
     if gaps and max(gaps) > 500:
         reasons.append("presentation stalled over 500 ms")

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Verify a source candidate without relying on a working tree or a display.
+set -eu
+umask 077
+revision=$(git rev-parse --verify HEAD)
+out=$(mktemp -d)
+echo "Candidate directory $out"
+name=gpucheck-$revision.tar.gz
+git archive --format=tar.gz --prefix=source/ -o "$out/$name" "$revision"
+cd "$out"
+sha256sum "$name" > SHA256SUMS
+sha256sum -c SHA256SUMS
+tar -xzf "$name"
+cd source
+if grep -rIlE '/h[o]me/[^/]+/|/U[s]ers/[^/]+/|gh[pousr]_[[:alnum:]]{20,}|sk-[[:alnum:]_-]{24,}|B[E]GIN .*PRIVATE KEY-----' .; then
+  echo "Review potential sensitive files before release" >&2
+  exit 1
+else
+  test "$?" = 1
+fi
+unset WAYLAND_DISPLAY GPUCHECK_URL
+cmake -S . -B build -DBUILD_TESTING=ON -DWAYLAND=OFF -DNVML=OFF
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure --timeout 30
+python3 lab.py plan plans/example.json > ../plan.json
+build/gpucheck record --backend fake --duration 4 --out runs/demo
+build/gpucheck report runs/demo > ../demo.txt
+grep 'recovered at 3.100 s' ../demo.txt

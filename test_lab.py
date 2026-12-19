@@ -4,6 +4,51 @@ from frames import effect, frames
 
 
 class Presentation(unittest.TestCase):
+    def test_discontinuities_split_gaps(self):
+        rows = []
+        presentations = [
+            (1, 1, 16666667),
+            (16666668, 2, 16666667),
+            (33333335, 2, 20000000),
+        ]
+        for i, (at, output, refresh) in enumerate(presentations):
+            rows.extend(
+                [
+                    dict(id=i, commit_ns=at - 1),
+                    dict(
+                        id=i,
+                        present_ns=at,
+                        refresh_ns=refresh,
+                        received_ns=at + 1,
+                        output=output,
+                    ),
+                ]
+            )
+        data = frames(rows, 0, 100000000, 60)
+        self.assertEqual(data["gap_ms"]["n"], 0)
+        self.assertEqual(data["latency_ms"]["n"], 3)
+        self.assertEqual(data["reasons"].count("output changed or unknown"), 1)
+        self.assertEqual(data["reasons"].count("refresh mismatch"), 1)
+
+    def test_60hz_gap_golden(self):
+        rows = []
+        for i, at in enumerate([1, 16_667_001, 33_334_001, 83_334_001]):
+            rows.extend(
+                [
+                    dict(id=i, commit_ns=at - 1),
+                    dict(
+                        id=i,
+                        present_ns=at,
+                        refresh_ns=16_666_667,
+                        received_ns=at + 1,
+                        output=1,
+                    ),
+                ]
+            )
+        data = frames(rows, 0, 100_000_000, 60)
+        self.assertEqual(data["gap_ms"]["p99"], 50)
+        self.assertEqual(data["long_fraction"], 1 / 3)
+
     def test_order(self):
         rows = []
         for i, n in enumerate([1, 2, 3, 7, 8]):

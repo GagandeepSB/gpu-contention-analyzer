@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "mode": "dry-run",
+  "order": ["A", "B", "B", "A"],
+  "workloads": ["short", "coding"],
+  "cache_group": "warm",
+  "idle_s": 60,
+  "warmup_min_s": 30,
+  "warmup_timeout_s": 180,
+  "measure_s": 120,
+  "recovery_s": 60,
+  "concurrency": 1,
+  "request_timeout_s": 30,
+  "max_requests_per_trial": 120,
+  "max_output_tokens": 128,
+  "max_trace_mib_per_trial": 128
+}
