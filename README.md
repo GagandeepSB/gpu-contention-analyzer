@@ -8,7 +8,7 @@ offline to find sustained low GPU memory. An incident does not establish cause.
 ## Try synthetic data
 
 Use CMake 3.20+, Make, a C++20 compiler, pkg-config, json-c 0.15+ development
-files and Python 3.9+. The native build also needs wayland-scanner, wayland-protocols and Wayland client development
+files and Python 3.10+. The native build also needs wayland-scanner, wayland-protocols and Wayland client development
 files unless you set `-DWAYLAND=OFF`. The NVIDIA driver is optional.
 Tested on Omarchy with GCC 16.2, CMake 4.5.1, json-c 0.19 and Python 3.14.
 
@@ -138,3 +138,24 @@ python3 lab.py run runs/short --build build-native --hz 164.956 \
 Use your actual fixed refresh rate or omit it for unknown refresh. Repeat with coding in a fresh directory. Both fixtures check an exact decimal answer. A worker streams one request at a time with a 10 s socket timeout and a 15 s overall limit. The supervisor stops dispatch on low memory and cancels on sustained pressure, stale samples or stalled presentation. Disconnecting cannot guarantee server cancellation or driver recovery.
 
 The default is 30 s warmup, 120 s measured and about 14 s recovery. After manually restarting the server, use --cache cold --confirm-manual-restart to label the first request separately. Only warmed requests enter steady-state results. Record --reserve in MiB only when verified. These flags never change server settings. Request timestamps are absolute monotonic nanoseconds. Raw replies and authorization headers stay out of the logs.
+
+### Compare one reserve change
+
+Use two 60-second idle captures with telemetry and four independent runs on the same boot. Keep the probe on the same output. Verify the reserve option in your server version first. Manually select stock A, higher B, repeat B, then return to A. Supply the effective `--reserve` in MiB, `--context` in tokens and `--precision` for each run. Hold the model, fixture, cache protocol, power profile and scene fixed. Run each fixture as its own block.
+
+```sh
+python3 lab.py compare runs/idle1 runs/idle2 runs/a1 runs/b1 runs/b2 runs/a2 --out runs/comparison
+```
+
+Read report.md for exclusions, trials.csv for the table, summary.json for latency, gaps, discards and incidents, and timeline.csv for measured events relative to phase start. Request end values are server token counts. The first-content and decode columns summarize completed requests. Aggregate throughput includes dispatch overhead and idle time. Missing usage leaves token-count rates blank.
+
+The report compares each run to both idle references using the overhead limits above. It shows both paired changes and the range of each configuration. Opposite signs are inconclusive. A median change within the larger repeat range is a tie. These are exploratory comparisons with two repeats per setting. Confirm visibility, actual server settings, identical hardware and graphics logs separately before using a result. No process is launched to change the reserve.
+
+```text
+NVML and procfs -> recorder -> telemetry/
+Wayland feedback -> probe -> frames.jsonl
+loopback SSE -> supervised worker -> requests.jsonl
+                 trial.json + monotonic timestamps -> offline comparison
+```
+
+The recorder currently observes device zero. The supervisor reads local files directly. It does not monitor the system journal or verify a server restart. Run directories contain local metadata. Review all exports before sharing.

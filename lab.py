@@ -2,6 +2,7 @@ import argparse
 from pathlib import Path
 
 from capture import capture
+from compare import compare
 from frames import analyze, effect
 from workload import run
 
@@ -22,6 +23,8 @@ def main():
                 for key in ("model", "revision", "scene"):
                     s.add_argument("--" + key, required=True)
                 s.add_argument("--reserve", type=int)
+                s.add_argument("--precision")
+                s.add_argument("--context", type=int)
                 s.add_argument("--fixture", choices=["short", "coding"], required=True)
                 s.add_argument("--cache", choices=["warm", "cold"], default="warm")
                 s.add_argument(
@@ -32,7 +35,14 @@ def main():
                 )
         if name == "overhead":
             s.add_argument("recorded", type=Path)
-    if (a := parser.parse_args()).command == "idle":
+    s = sub.add_parser("compare")
+    s.add_argument("idle", type=Path, nargs=2)
+    s.add_argument("trials", type=Path, nargs="+")
+    s.add_argument("--out", type=Path, required=True)
+    a = parser.parse_args()
+    if a.command == "compare":
+        return compare(a.idle + a.trials, a.out)
+    if a.command == "idle":
         with capture(a.root, a.build, a.seconds, a.hz, not a.probe_only):
             pass
     if a.command == "run":
