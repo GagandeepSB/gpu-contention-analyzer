@@ -1,8 +1,10 @@
 """Replay a recorder trace without importing live capture dependencies."""
 
 import json
+import subprocess
 import sys
 import tempfile
+import time
 from collections import deque
 from pathlib import Path
 
@@ -12,12 +14,24 @@ def integer(value):
     return type(value) is int and 0 <= value < 2**63
 
 
-def samples(path, complete, dropped=0, *, with_size=False):
+def samples(path, complete, dropped=0, *, with_size=False, follow=False):
     """Validate and yield recorded telemetry samples."""
     previous = -1
     last = -1
     with path.open("rb") as stream:
-        for seq, line in enumerate(stream):
+        seq = -1
+        while True:
+            offset = stream.tell()
+            line = stream.readline(65537)
+            if len(line) > 65536:
+                raise ValueError(f"line {seq + 2}: oversized sample")
+            if follow and not line.endswith(b"\n"):
+                stream.seek(offset)
+                yield offset
+                continue
+            if not line:
+                break
+            seq += 1
             try:
                 if not line.endswith(b"\n") and not complete:
                     break
@@ -267,8 +281,176 @@ def report(root):
     print(text, end="")
 
 
+def _manifest(path: Path, simulated: bool) -> dict:
+    with path.open("rb") as stream:
+        data = stream.read(65537)
+    if len(data) > 65536:
+        raise ValueError("oversized manifest")
+    m = json.loads(data)
+    if (
+        not isinstance(m, dict)
+        or not all(
+            integer(m.get(k))
+            for k in ("v", "origin_ns", "threshold_mib", "samples", "dropped")
+        )
+        or m["v"] != 1
+        or m["clock"] != "CLOCK_MONOTONIC"
+        or not 0 < m["threshold_mib"] < 768
+        or m["simulated"] is not simulated
+        or type(m["incomplete"]) is not bool
+        or not isinstance(m["stop"], str)
+        or (
+            not m["incomplete"]
+            and (m["stop"] != "duration" or m["dropped"] or not m["samples"])
+        )
+    ):
+        raise ValueError("invalid capture manifest")
+    return m
+
+
+def monitor(root: Path) -> None:
+    """Follow a single capture until completion or interruption."""
+    prefix = "synthetic-" if (root / "synthetic-manifest.json").exists() else ""
+    manifest = root / (prefix + "manifest.json")
+    path = root / (prefix + "events.jsonl")
+    meta = _manifest(manifest, bool(prefix))
+    threshold = meta["threshold_mib"]
+    origin = meta["origin_ns"]
+    pressure = Pressure(threshold * 1048576)
+    pressure.incidents = deque(maxlen=8)
+    lost = False
+    final_seq = None
+    latest = None
+    host = None
+    previous = -1
+    gaps = 0
+    for row in samples(path, False, 2**63 - 1, follow=True):
+        if isinstance(row, dict):
+            t = row["t_ns"]
+            lost |= row["seq"] != previous + 1
+            if row["seq"] != previous + 1 or (
+                latest and t - latest["t_ns"] > 300_000_000
+            ):
+                gaps += 1
+                pressure.since = None
+            previous = row["seq"]
+            if "available_bytes" in row:
+                host = row
+            pressure.update(t, row["free_bytes"])
+            latest = row
+            continue
+        state = _manifest(manifest, bool(prefix))
+        if state["origin_ns"] != origin or state["threshold_mib"] != threshold:
+            raise ValueError("capture changed; reconnect")
+        done = not state["incomplete"]
+        if done and (
+            row != path.stat().st_size
+            or previous + 1 != state["samples"]
+            or lost
+        ):
+            # The writer can finalize between EOF and reading the manifest.
+            if final_seq == previous:
+                raise ValueError("inconsistent completed capture")
+            final_seq = previous
+            continue
+        age = (
+            None
+            if prefix or not latest
+            else time.monotonic_ns() - origin - latest["t_ns"]
+        )
+        free = latest["free_bytes"] if latest else None
+        active = bool(
+            pressure.incidents and pressure.incidents[-1]["end_ns"] is None
+        )
+        status = "unknown"
+        if age is not None and not 0 <= age <= 300_000_000:
+            status = "stale"
+        elif free is not None:
+            status = (
+                "warning"
+                if active
+                else ("low" if free < pressure.threshold else "observed")
+            )
+        print(
+            json.dumps(
+                dict(
+                    simulated=bool(prefix),
+                    complete=done,
+                    seq=previous,
+                    age_ns=age,
+                    free_bytes=free,
+                    gaps=gaps,
+                    status=status,
+                    available_bytes=host.get("available_bytes")
+                    if host and latest["t_ns"] - host["t_ns"] <= 1_500_000_000
+                    else None,
+                    threshold_mib=threshold,
+                    incidents=list(pressure.incidents),
+                    advice="Compare a lower concurrency run if you control the workload. Cause uncertain."
+                    if status == "warning" and not prefix
+                    else None,
+                )
+            ),
+            flush=True,
+        )
+        if done:
+            return
+        if state["stop"] != "unfinished":
+            raise ValueError("incomplete capture")
+        time.sleep(0.25)
+
+
+def processes() -> None:
+    """Print a local compute snapshot without process names or raw UUIDs."""
+    try:
+        output = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-compute-apps=gpu_uuid,pid,used_gpu_memory",
+                "--format=csv,noheader,nounits",
+            ],
+            timeout=4,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(
+            "compute snapshot unavailable; check driver and permissions"
+        ) from exc
+    devices = {}
+    rows = []
+    for line in output.splitlines():
+        uuid, pid, memory = map(str.strip, line.split(","))
+        if not uuid.startswith("GPU-") or not pid.isdecimal():
+            raise ValueError("unsupported compute snapshot")
+        rows.append(
+            dict(
+                device=devices.setdefault(uuid, len(devices)),
+                pid=int(pid),
+                used_mib=int(memory) if memory.isdecimal() else None,
+            )
+        )
+    print(json.dumps(dict(scope="visible compute processes only", rows=rows)))
+
+
 if __name__ == "__main__":
     try:
-        report(Path(sys.argv[1]))
-    except (OSError, ValueError, AttributeError) as e:
+        if sys.argv[1:] == ["--compute-snapshot", "local"]:
+            processes()
+        elif len(sys.argv) == 3 and sys.argv[1] == "watch":
+            monitor(Path(sys.argv[2]))
+        else:
+            report(Path(sys.argv[1]))
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (
+        OSError,
+        ValueError,
+        AttributeError,
+        KeyError,
+        TypeError,
+        RecursionError,
+    ) as e:
         sys.exit(str(e))

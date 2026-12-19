@@ -11,9 +11,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - run: sudo apt-get update && sudo apt-get install -y libjson-c-dev shellcheck
+      - run: sudo apt-get update && sudo apt-get install -y libjson-c-dev shellcheck clang-tidy-18
       - run: pipx install ruff==0.11.12 && pipx install clang-format==20.1.5
       - run: bash check.sh
+      - run: clang-tidy-18 src/main.cc src/recorder/record.cc --checks="-*,bugprone-use-after-move,bugprone-dangling-handle,performance-move-const-arg" --warnings-as-errors="*" -- -std=c++20 -I. -DPYTHON='"python3"'
   hardening:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

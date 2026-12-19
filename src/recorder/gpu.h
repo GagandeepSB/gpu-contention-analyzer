@@ -26,7 +26,7 @@ struct Gpu {
   int (*temperature)(Device, int, unsigned *) = nullptr;
   bool initialized = false;
   std::string error = "disabled";
-  char name[128]{}, driver[128]{};
+  char name[128]{}, driver[128]{}, uuid[96]{};
   unsigned count = 0;
   template <class T>
   T Load(const char *symbol) {
@@ -74,6 +74,10 @@ struct Gpu {
         }
         rc = by_uuid(uuid, &device);
       } else {
+        if (count != 1) {
+          error = "select GPUCHECK_GPU_UUID";
+          return;
+        }
         rc = handle(0, &device);
       }
     }
@@ -82,6 +86,9 @@ struct Gpu {
       return;
     }
     error.clear();
+    auto identity =
+        Load<int (*)(Device, char *, unsigned)>("nvmlDeviceGetUUID");
+    if (identity && identity(device, uuid, sizeof(uuid))) uuid[0] = 0;
     if (model && model(device, name, sizeof name)) name[0] = 0;
     if (version && version(driver, sizeof driver)) driver[0] = 0;
 #endif

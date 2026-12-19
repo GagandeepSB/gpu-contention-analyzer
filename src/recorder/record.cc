@@ -112,6 +112,7 @@ int Record(int argc, char **argv) try {
     Object m;
     m.Number("v", 1);
     m.Str("gpu_model", *gpu.name ? gpu.name : nullptr);
+    m.Str("gpu_uuid", *gpu.uuid ? gpu.uuid : nullptr);
     m.Str("driver", *gpu.driver ? gpu.driver : nullptr);
     m.Str("gpu_error", fake || gpu.error.empty() ? nullptr : gpu.error.c_str());
     m.Number("samples", fake ? seq : written);
