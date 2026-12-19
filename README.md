@@ -125,3 +125,16 @@ unresolved. Output IDs are local to each connection. The analyzer uses
 nearest-rank percentiles and sorts by presentation time. It cannot verify
 visibility or infer desktop-wide latency. If the protocol or monotonic
 clock is unavailable, use the telemetry-only record command above.
+
+### Replay a local model
+
+Keep the probe visible. Set GPUCHECK_URL to your loopback HTTP API base including /v1 and optionally GPUCHECK_KEY in the environment. Use a server already running locally. Confirm its model fits before starting.
+
+```sh
+python3 lab.py run runs/short --build build-native --hz 164.956 \
+  --model MODEL --revision SERVER_VERSION --scene desktop --fixture short
+```
+
+Use your actual fixed refresh rate or omit it for unknown refresh. Repeat with coding in a fresh directory. Both fixtures check an exact decimal answer. A worker streams one request at a time with a 10 s socket timeout and a 15 s overall limit. The supervisor stops dispatch on low memory and cancels on sustained pressure, stale samples or stalled presentation. Disconnecting cannot guarantee server cancellation or driver recovery.
+
+The default is 30 s warmup, 120 s measured and about 14 s recovery. After manually restarting the server, use --cache cold --confirm-manual-restart to label the first request separately. Only warmed requests enter steady-state results. Record --reserve in MiB only when verified. These flags never change server settings. Request timestamps are absolute monotonic nanoseconds. Raw replies and authorization headers stay out of the logs.
