@@ -1,15 +1,19 @@
+"""Plan, run and analyze GPU contention experiments."""
+
 import argparse
 import json
 from pathlib import Path
 
-from capture import DisplayError, capture
-from compare import compare
-from frames import analyze, effect
-from plan import dry_run
-from workload import run
+from gpucheck.capture import capture
+from gpucheck.compare import compare
+from gpucheck.display import DisplayError
+from gpucheck.frames import analyze, effect
+from gpucheck.plan import dry_run
+from gpucheck.workload import run
 
 
 def main():
+    """Parse lab arguments and dispatch the selected command."""
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(required=True, dest="command")
     for name in ("idle", "run", "analyze", "overhead"):
@@ -17,24 +21,30 @@ def main():
         s.add_argument("root", type=Path)
         if name in ("idle", "run"):
             s.add_argument("--build", type=Path, default=Path("build"))
-            s.add_argument("--seconds", type=int, default=120 if name == "run" else 60)
+            s.add_argument(
+                "--seconds", type=int, default=120 if name == "run" else 60
+            )
             s.add_argument("--hz", type=float, default=0)
             if name == "idle":
                 s.add_argument("--probe-only", action="store_true")
             else:
                 for key in ("model", "revision", "scene"):
                     s.add_argument("--" + key, required=True)
-                s.add_argument("--settings", type=Path)
+                s.add_argument("--settings", required=True, type=Path)
                 s.add_argument(
                     "--lead-ms",
                     type=int,
                     help="require a fresh quota heartbeat for unattended trials",
                 )
-                s.add_argument("--reserve", type=int)
-                s.add_argument("--precision")
-                s.add_argument("--context", type=int)
-                s.add_argument("--fixture", choices=["short", "coding"], required=True)
-                s.add_argument("--cache", choices=["warm", "cold"], default="warm")
+                s.add_argument("--reserve", required=True, type=int)
+                s.add_argument("--precision", required=True)
+                s.add_argument("--context", required=True, type=int)
+                s.add_argument(
+                    "--fixture", choices=["short", "coding"], required=True
+                )
+                s.add_argument(
+                    "--cache", choices=["warm", "cold"], default="warm"
+                )
                 s.add_argument(
                     "--confirm-manual-restart",
                     dest="restart",
@@ -47,7 +57,10 @@ def main():
     s.add_argument("idle", type=Path, nargs=2)
     s.add_argument("trials", type=Path, nargs="+")
     s.add_argument(
-        "--tolerance", nargs=2, type=float, metavar=("GAP_FRACTION", "LONG_INCREASE")
+        "--tolerance",
+        nargs=2,
+        type=float,
+        metavar=("GAP_FRACTION", "LONG_INCREASE"),
     )
     s.add_argument("--out", type=Path, required=True)
     sub.add_parser("plan").add_argument("path", type=Path)

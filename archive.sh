@@ -1,6 +1,6 @@
-#!/bin/sh
+#!/bin/bash
 # Verify a source candidate without relying on a working tree or a display.
-set -eu
+set -euo pipefail
 umask 077
 revision=$(git rev-parse --verify HEAD)
 out=$(mktemp -d)
@@ -26,7 +26,7 @@ python3 lab.py plan plans/example.json > ../plan.json
 build/gpucheck record --backend fake --duration 4 --out runs/demo
 build/gpucheck report runs/demo > ../demo.txt
 grep 'recovered at 3.100 s' ../demo.txt
-python3 -c 'from pathlib import Path; from test_evidence import demo; demo(Path("runs/synthetic"))'
+python3 -c 'from pathlib import Path; from tests.test_evidence import demo; demo(Path("runs/synthetic"))'
 for pass in first second; do
   python3 lab.py compare runs/synthetic/demo-* --tolerance 0.2 0.01 --out "runs/$pass" > /dev/null
 done

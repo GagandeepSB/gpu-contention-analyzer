@@ -111,7 +111,12 @@ Keep the animated bar visible on one display. Substitute its fixed refresh
 rate below. Omit `--hz` for VRR or unknown refresh. In that case only timing
 distributions are meaningful. Keep the scene and power profile stable.
 
-On Hyprland, capture checks that the session is unlocked and the focused display is awake at start and finish. If verification fails, check `hyprctl -j locked` and `hyprctl -j monitors` in the active session. Waking a monitor alone leaves the lock screen in place. Other compositors rely on presentation feedback.
+On Hyprland, capture checks the lock and monitor state at both ends.
+It uses the Lua dispatcher to pin its own floating probe across workspaces.
+The pin disappears when the probe exits. No desktop rules change.
+If preflight fails, check `hyprctl -j locked` and `hyprctl -j monitors`.
+Use a floating rule for app ID `gpucheck` if the window tiles. A pinned window
+can still be covered. Other compositors rely on presentation feedback.
 
 ```sh
 python3 lab.py idle runs/reference --hz 60 --probe-only
@@ -138,18 +143,20 @@ clock is unavailable, use the telemetry-only record command above.
 
 **Supervised experiments only.** Keep an operator present. The optional
 `--lead-ms` deadline (1–60000 ms) requires a host adapter to call
-`workload.renew(root, usage, issued)` on each lead action with both current
+`gpucheck.guard.renew(root, usage, issued)` on each lead action with both current
 quota percentages and the monotonic timestamp in nanoseconds. A stale or
 missing heartbeat stops dispatch. No adapter ships in the archive. Expiry
 cannot detect quota loss immediately or guarantee server cancellation.
 
 Keep the probe visible. Live runs require four positive integer environment variables. Set `GPUCHECK_MIN_FREE_MIB` for the memory floor, `GPUCHECK_PRESSURE_MS` for the maximum sustained breach, `GPUCHECK_HEARTBEAT_MS` for telemetry age and `GPUCHECK_SILENCE_MS` for presentation silence. Choose device-specific limits before running. The controller checks the recorder, probe, journal and disk before granting each request a short dispatch lease. Killing the client leaves server cancellation unconfirmed.
 
-Set GPUCHECK_URL to your loopback HTTP API base including /v1 and optionally GPUCHECK_KEY in the environment. Use a server already running locally. Confirm its model fits before starting.
+Set GPUCHECK_URL to your loopback HTTP API base including /v1 and optionally GPUCHECK_KEY in the environment. Use a server already running locally. Confirm its model fits before starting. Set the shell variables below from the verified private settings snapshot described at the end of this guide.
 
 ```sh
 python3 lab.py run runs/short --build build-native --hz 164.956 \
-  --model MODEL --revision SERVER_VERSION --scene desktop --fixture short
+  --model MODEL --revision SERVER_VERSION --scene desktop --fixture short \
+  --settings "$SETTINGS_FILE" --context "$CONTEXT" --precision "$PRECISION" \
+  --reserve "$RESERVE_MIB"
 ```
 
 Use your actual fixed refresh rate or omit it for unknown refresh. Repeat with coding in a fresh directory. The short fixture checks a single integer within 32 tokens. The coding fixture checks all ten terms of `sum(f(i) for i in range(10))` for `f(x) = x*x+1` and their sum in one exact equation within 64 tokens. The workload hash includes the output cap. Start a new comparison block after changing fixtures.
@@ -186,7 +193,7 @@ The supervisor reads local files directly. During capture it follows current-boo
 Run from the source root with fresh output directories.
 
 ```sh
-python3 -c 'from pathlib import Path; from test_evidence import demo; demo(Path("synthetic"))'
+python3 -c 'from pathlib import Path; from tests.test_evidence import demo; demo(Path("synthetic"))'
 python3 lab.py compare synthetic/demo-* --tolerance 0.2 0.01 --out replay
 diff SAMPLE.md replay/report.md
 ```
@@ -198,7 +205,7 @@ policy, supply ABBA followed by BAAB after the two idle references.
 Metric version 2 compares median aggregate tokens/s against the full range
 of four stock runs. Opposing pair directions prevent a speed verdict.
 
-For live comparisons, pass `--settings FILE` with a private JSON object
+For every live inference trial, pass `--settings FILE` with a private JSON object
 matching the CLI fields `model`, `revision`, `context`, `precision`, `reserve`
 and `scene`. Include `isolated: true` and a nonempty `controls` object with
 all other effective engine settings. The runner checks the model list and
@@ -214,7 +221,7 @@ traces across eight trials. Phase times total 36–56 minutes before setup,
 manual restarts and cooldowns. These limits describe the plan only. The
 experimental live runner does not consume or enforce it.
 
-Run `sh archive.sh` to checksum and test a fresh source archive of HEAD.
+Run `bash archive.sh` to checksum and test a fresh source archive of HEAD.
 The printed directory contains the archive, SHA256SUMS, extracted demo,
 plan.json and demo.txt. The scan flags common private paths and credentials.
 Review all files and licensing manually before distributing anything.
@@ -229,3 +236,18 @@ a null error. Optional readings include GPU utilization in percent, power
 in milliwatts, temperature in Celsius, host memory in bytes and cumulative
 swap counters in pages. Missing readings are unknown. Replay rejects
 unsupported versions and non-increasing sample times. See [release checks](RELEASE.md).
+
+## Source layout
+
+- `src/main.cc` routes recorder commands. `src/recorder/` owns sampling,
+  the driver interface and the writer queue. `src/probe/` owns Wayland timing.
+- `lab.py` routes experiments to `gpucheck/`. Display checks, process
+  supervision, inference, frame statistics and comparison live in separate modules.
+- `tests/` contains offline fixtures and integration checks. `tests/cpp/`
+  holds native tests and the mock driver.
+
+Run `bash check.sh` before committing. Follow the Google
+[C++](https://google.github.io/styleguide/cppguide.html),
+[Python](https://google.github.io/styleguide/pyguide.html) and
+[shell](https://google.github.io/styleguide/shellguide.html) guides.
+CI checks Google clang-format, Ruff with an 80-column target and ShellCheck.

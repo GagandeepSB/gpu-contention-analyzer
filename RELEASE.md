@@ -73,12 +73,12 @@ sensitive file patterns in Git. It is not a complete privacy review.
 ## Release checklist
 
 - [ ] Verify repository ownership and license before publication.
-- [ ] Run `sh archive.sh` at the reviewed revision. From the printed directory,
+- [ ] Run `bash archive.sh` at the reviewed revision. From the printed directory,
       run `sha256sum -c SHA256SUMS` and review demo.txt.
 
 - [ ] Review the source diff and confirm only intended source and documentation
       are included.
-- [ ] Run `sh check.sh` in an environment with its required tools (ShellCheck,
+- [ ] Run `bash check.sh` in an environment with its required tools (ShellCheck,
       Ruff, clang-format, CMake, a compiler, and Python). It builds and tests a
       CPU-only configuration when `CMakeLists.txt` is present.
 - [ ] On a clean checkout, follow the CPU-only build and synthetic demo above.
