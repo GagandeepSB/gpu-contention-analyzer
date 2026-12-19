@@ -9,13 +9,24 @@ from workload import Watchdog, limits, now, observe, request, supervised
 class Guard(unittest.TestCase):
     def test_expired_after_connect(self):
         with (
-            patch("workload.http.client.HTTPConnection") as client,
+            patch("workload.DispatchConnection") as client,
             patch("workload.now", side_effect=[1, 3]),
         ):
             with self.assertRaisesRegex(RuntimeError, "expired lease"):
                 request("http://localhost", "mock", "short", 1, lease=2)
             client.return_value.request.assert_not_called()
             client.return_value.close.assert_called_once()
+
+    def test_lease_expires_between_headers_and_body(self):
+        from workload import DispatchConnection
+
+        client = DispatchConnection("localhost", lease=2)
+        client.sock = Mock()
+        with patch("workload.now", side_effect=[1, 2]):
+            with self.assertRaisesRegex(RuntimeError, "expired lease"):
+                client.request("POST", "/", b"payload")
+        client.sock.sendall.assert_called_once()
+        self.assertNotIn(b"payload", client.sock.sendall.call_args.args[0])
 
     def test_observe(self):
         watchdog = Mock()
@@ -60,6 +71,7 @@ class Guard(unittest.TestCase):
             RuntimeError("probe stalled"),
             OSError("disk full"),
             RuntimeError("recorder exited"),
+            RuntimeError("missing or expired lead heartbeat"),
         ):
             with (
                 self.subTest(failure=failure),
@@ -92,3 +104,75 @@ class Guard(unittest.TestCase):
                 send.close.assert_called_once()
                 proc.kill.assert_called_once()
                 proc.join.assert_called_once()
+
+
+class LeadLease(unittest.TestCase):
+    def test_bound_to_trial_time_and_both_windows(self):
+        import tempfile
+        from pathlib import Path
+
+        from workload import lead_deadline, renew
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch("workload.now", return_value=100) as clock,
+        ):
+            root = Path(d) / "run"
+            with self.assertRaises(RuntimeError):
+                lead_deadline(root, 10)
+            renew(root, [22, 88], 100)
+            self.assertEqual(lead_deadline(root, 10), 10000100)
+            with self.assertRaises(RuntimeError):
+                lead_deadline(root.with_name("another"), 10)
+            for t in [99, 10000100]:
+                clock.return_value = t
+                with self.assertRaises(RuntimeError):
+                    lead_deadline(root, 10)
+            clock.return_value = 100
+            for usage in [[100, 2], [22, 100], [True, 0], [-1, 0], [], [0, 0, 0]]:
+                with self.assertRaises(RuntimeError):
+                    renew(root, usage, 100)
+                with self.assertRaises(RuntimeError):
+                    lead_deadline(root, 10)
+
+    def test_settings_snapshot(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from workload import snapshot
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch.dict(os.environ, GPUCHECK_URL="http://localhost"),
+            patch("workload.limits", return_value=(1, 2, 3, 4)),
+        ):
+            path = Path(d) / "settings"
+            fields = dict(
+                model="test",
+                revision="1",
+                scene="desktop",
+                precision="q4",
+                context=4096,
+                reserve=400,
+            )
+            args = SimpleNamespace(**fields, settings=path, seconds=120)
+
+            def write(reserve, threads):
+                data = dict(
+                    fields,
+                    isolated=True,
+                    controls={"threads": threads},
+                    reserve=reserve,
+                )
+                path.write_text(json.dumps(data))
+
+            write(400, 4)
+            original = snapshot(args)
+            write(600, 4)
+            with self.assertRaises(ValueError):
+                snapshot(args)
+            args.reserve = 600
+            self.assertEqual(original, snapshot(args))
+            write(600, 5)
+            self.assertNotEqual(original, snapshot(args))

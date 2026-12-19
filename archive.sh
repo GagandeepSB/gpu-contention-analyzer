@@ -26,3 +26,10 @@ python3 lab.py plan plans/example.json > ../plan.json
 build/gpucheck record --backend fake --duration 4 --out runs/demo
 build/gpucheck report runs/demo > ../demo.txt
 grep 'recovered at 3.100 s' ../demo.txt
+python3 -c 'from pathlib import Path; from test_evidence import demo; demo(Path("runs/synthetic"))'
+for pass in first second; do
+  python3 lab.py compare runs/synthetic/demo-* --tolerance 0.2 0.01 --out "runs/$pass" > /dev/null
+done
+diff -r runs/first runs/second
+grep 'B faster' runs/first/report.md
+cmp SAMPLE.md runs/first/report.md

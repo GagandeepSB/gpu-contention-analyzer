@@ -5,10 +5,13 @@ import http.client
 import json
 import multiprocessing
 import os
+import tempfile
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from capture import capture, now, save
+from capture import capture, check_display, now, save
+from plan import unique_object
 
 FIXTURES = {
     "short": (["Return only the decimal value of 17 times 23."], "391"),
@@ -44,18 +47,42 @@ def stream(response):
     raise ValueError("stream limit")
 
 
-def request(base, model, fixture, timeout, lease=None):
+def endpoint(base):
     url = urlsplit(base)
     if (
         url.scheme != "http"
         or url.hostname not in ("127.0.0.1", "::1", "localhost")
-        or url.username
+        or url.username is not None
+        or url.port == 0
         or url.query
         or url.fragment
     ):
         raise ValueError("loopback HTTP required")
-    client = http.client.HTTPConnection(
-        "::1" if url.hostname == "::1" else "127.0.0.1", url.port or 80, timeout=timeout
+    return url
+
+
+class DispatchConnection(http.client.HTTPConnection):
+    """Recheck the lease for each write, including the request body."""
+
+    def __init__(self, *args, lease, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.lease = lease
+        self.auto_open = False
+
+    def send(self, data):
+        if now() >= self.lease:
+            raise RuntimeError("expired lease")
+        super().send(data)
+
+
+def request(base, model, fixture, timeout, lease=None):
+    url = endpoint(base)
+    host = "::1" if url.hostname == "::1" else "127.0.0.1"
+    port = url.port or 80
+    client = (
+        http.client.HTTPConnection(host, port, timeout=timeout)
+        if lease is None
+        else DispatchConnection(host, port, timeout=timeout, lease=lease)
     )
     prompts, answer = FIXTURES[fixture]
     body = json.dumps(
@@ -78,7 +105,7 @@ def request(base, model, fixture, timeout, lease=None):
     sent = now()
     first = tokens = decode = None
     output = ""
-    truncated = False
+    finished = truncated = False
     try:
         if lease is not None:
             client.connect()
@@ -102,7 +129,14 @@ def request(base, model, fixture, timeout, lease=None):
             if type(speed) in (int, float) and 0 < speed < 1e9:
                 decode = speed
             for choice in event.get("choices", []):
-                truncated |= choice.get("finish_reason") == "length"
+                reason = choice.get("finish_reason")
+                if finished:
+                    raise ValueError("choice after finish")
+                if reason is not None:
+                    if reason not in ("stop", "length"):
+                        raise ValueError("unexpected finish reason")
+                    finished = True
+                    truncated = reason == "length"
                 content = choice.get("delta", {}).get("content")
                 if content:
                     if first is None:
@@ -110,6 +144,8 @@ def request(base, model, fixture, timeout, lease=None):
                     output += content
                     if len(output) > 65536:
                         raise ValueError("response limit")
+        if not finished:
+            raise ValueError("missing finish reason")
         if first is None:
             raise ValueError("empty response")
         return dict(
@@ -154,14 +190,56 @@ def limits():
     return values
 
 
+def lease_path(root):
+    return root.with_name("." + root.name + ".lease")
+
+
+def binding(root):
+    return hashlib.sha256(
+        Path("/proc/sys/kernel/random/boot_id").read_bytes()
+        + os.fsencode(root.resolve())
+    ).hexdigest()
+
+
+def renew(root, usage, issued):
+    """One heartbeat per lead action. Never renew from a timer."""
+    path = lease_path(root)
+    if len(usage) != 2 or any(type(x) is not int or not 0 <= x < 100 for x in usage):
+        path.unlink(missing_ok=True)
+        raise RuntimeError("quota exhausted or unknown")
+    with tempfile.NamedTemporaryFile(mode="w", dir=root.parent, delete=False) as stream:
+        json.dump(dict(binding=binding(root), issued=issued), stream)
+    os.replace(stream.name, path)
+
+
+def lead_deadline(root, age_ms):
+    try:
+        lease = json.loads(lease_path(root).read_text())
+        issued = lease["issued"]
+        if (
+            lease["binding"] == binding(root)
+            and type(issued) is int
+            and 0 < age_ms <= 60000
+            and 0 <= now() - issued < age_ms * 10**6
+        ):
+            return issued + age_ms * 10**6
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    raise RuntimeError("missing or expired lead heartbeat")
+
+
 class Watchdog:
     def __init__(self, check_graphics=lambda: None, policy=(512, 1000, 300, 500)):
         self.minimum, self.pressure, self.heartbeat, self.silence = policy
         self.check_graphics = check_graphics
+        self.lead = None
+        self.expires = 2**63 - 1
         self.last_frame = self.last_sample = self.low = None
 
     def check(self):
         self.check_graphics()
+        if self.lead:
+            self.expires = lead_deadline(*self.lead)
         for x in rows(self.frames):
             if x.get("present_ns"):
                 self.last_frame = x["present_ns"]
@@ -203,6 +281,7 @@ def supervised(w, a, deadline):
         recv.send(
             min(
                 deadline,
+                w.expires,
                 w.last_sample + w.heartbeat * 10**6,
                 w.last_frame + w.silence * 10**6,
             )
@@ -239,16 +318,74 @@ def observe(watchdog, until):
         time.sleep(min(0.05, remaining / 1e9))
 
 
+def verify_model(url, model):
+    client = http.client.HTTPConnection(
+        "::1" if url.hostname == "::1" else "127.0.0.1", url.port or 80, timeout=3
+    )
+    try:
+        headers = {}
+        if key := os.getenv("GPUCHECK_KEY"):
+            headers["Authorization"] = "Bearer " + key
+        client.request("GET", url.path.rstrip("/") + "/models", headers=headers)
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError("model discovery failed")
+        raw = response.read(1048577)
+        if len(raw) > 1048576 or not any(
+            x["id"] == model for x in json.loads(raw)["data"]
+        ):
+            raise ValueError("requested model unavailable")
+    finally:
+        client.close()
+
+
+def snapshot(a):
+    """Hash all operator-verified controls except the tested reserve."""
+    if not a.settings:
+        return None
+    data = json.loads(a.settings.read_text(), object_pairs_hook=unique_object)
+    if (
+        not isinstance(data, dict)
+        or data.get("isolated") is not True
+        or not isinstance(data.get("controls"), dict)
+        or not data["controls"]
+    ):
+        raise ValueError("verify isolation and effective controls")
+    for key in ("model", "revision", "context", "precision", "reserve", "scene"):
+        value = getattr(a, key)
+        if (
+            value is None
+            or type(data.get(key)) is not type(value)
+            or data[key] != value
+        ):
+            raise ValueError("unmatched setting " + key)
+    del data["reserve"]
+    return hashlib.sha256(
+        json.dumps(
+            [data, os.environ["GPUCHECK_URL"], limits(), a.seconds],
+            sort_keys=True,
+            allow_nan=False,
+        ).encode()
+    ).hexdigest()
+
+
 def run(a):
     policy = limits()
     if a.seconds < 120:
         raise ValueError("use at least 120 seconds")
     if not os.getenv("GPUCHECK_URL"):
         raise ValueError("set GPUCHECK_URL")
+    url = endpoint(os.environ["GPUCHECK_URL"])
+    binding_hash = snapshot(a)
+    if a.lead_ms is not None:
+        lead_deadline(a.root, a.lead_ms)
     if a.cache == "cold" and not a.restart:
         raise ValueError("cold first request requires an operator-confirmed restart")
+    check_display()
+    verify_model(url, a.model)
     with capture(a.root, a.build, a.seconds + 155, a.hz) as (m, check_graphics):
         m.update(
+            binding=binding_hash,
             model=a.model,
             fixture=a.fixture,
             cache=a.cache,
@@ -264,6 +401,9 @@ def run(a):
         )
         m["limits_mib_ms"] = policy
         w = Watchdog(check_graphics, policy)
+        if a.lead_ms is not None:
+            w.lead = (a.root, a.lead_ms)
+            m["lead_ms"] = a.lead_ms
         time.sleep(1)
         folder = a.root / "telemetry"
         w.origin = json.loads((folder / "manifest.json").read_text())["origin_ns"]
@@ -315,6 +455,8 @@ def run(a):
                 save(a.root / "trial.json", m)
                 observe(w, m["recovery"] + 60 * 10**9)
                 m["recovery_end"] = now()
+                if snapshot(a) != binding_hash:
+                    raise RuntimeError("settings changed during trial")
             except KeyboardInterrupt:
                 m["abort"] = "interrupted"
                 m["server_cancellation"] = "unconfirmed"

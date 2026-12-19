@@ -9,12 +9,17 @@ from unittest.mock import patch
 
 from compare import requests
 from graphics import graphics
-from workload import Watchdog, now, request, supervised
+from workload import Watchdog, endpoint, now, request, supervised, verify_model
 
 
 class Mock(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def do_GET(self):
+        self.send_response(200 if self.path == "/models" else 404)
+        self.end_headers()
+        self.wfile.write(b'{"data":[{"id":"coding"}]}')
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -62,6 +67,10 @@ class Mock(BaseHTTPRequestHandler):
             self.wfile.write(
                 b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
             )
+        elif mode != "unfinished":
+            self.wfile.write(
+                b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+            )
         if mode == "usage":
             self.wfile.write(
                 b'data: {"choices":[],"usage":{"completion_tokens":7}}\n\n'
@@ -77,6 +86,9 @@ class Client(unittest.TestCase):
             thread.start()
             try:
                 url = "http://127.0.0.1:" + str(server.server_port)
+                verify_model(endpoint(url), "coding")
+                with self.assertRaises(ValueError):
+                    verify_model(endpoint(url), "other")
                 with patch.dict("os.environ", GPUCHECK_URL=url):
                     args = SimpleNamespace(model="timeout", fixture="short")
                     w = Watchdog()
@@ -102,7 +114,7 @@ class Client(unittest.TestCase):
                 self.assertEqual(r["tokens"], 7)
                 self.assertLessEqual(r["sent"], r["first"])
                 self.assertIsNone(request(url, "none", "short", 2)["tokens"])
-                for mode in ("broken", "error"):
+                for mode in ("broken", "error", "unfinished"):
                     self.assertRaises(ValueError, request, url, mode, "short", 2)
                 self.assertRaises(ValueError, request, url, "malformed", "short", 2)
                 self.assertRaises(ValueError, request, url, "redirect", "short", 2)
@@ -125,6 +137,7 @@ class Client(unittest.TestCase):
             clock = 350_000_000
             yield {"choices": [{"delta": {"content": "391"}}]}
             clock = 1_100_000_000
+            yield {"choices": [{"finish_reason": "stop"}]}
             yield {"usage": {"completion_tokens": 20}}
 
         with (

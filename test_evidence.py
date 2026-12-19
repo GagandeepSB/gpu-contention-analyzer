@@ -15,10 +15,11 @@ def create(root, offset, reserve):
     folder = root / "telemetry"
     folder.mkdir(parents=True)
     start = offset * NS
-    duration = 60 if reserve is None else 150
+    duration = 60 if reserve is None else 270
     stop = start + duration * NS
     m = dict(
         v=1,
+        synthetic=True,
         incomplete=False,
         clock="CLOCK_MONOTONIC",
         start=start,
@@ -30,9 +31,13 @@ def create(root, offset, reserve):
     )
     if reserve is not None:
         m.update(
-            phase_start=start + 30 * NS,
-            phase_end=stop,
-            warmup=start,
+            phase_start=start + 90 * NS,
+            phase_end=stop - 60 * NS,
+            idle=start,
+            recovery=stop - 60 * NS,
+            recovery_end=stop,
+            binding="fixture",
+            warmup=start + 60 * NS,
             model="test",
             revision="v1",
             cache="warm",
@@ -46,15 +51,16 @@ def create(root, offset, reserve):
         )
         x = dict(
             phase="inference",
-            sent=start + 31 * NS,
-            first=start + 32 * NS,
-            end=start + 33 * NS,
+            sent=start + 91 * NS,
+            first=start + 92 * NS,
+            end=start + 93 * NS,
             tokens=reserve // 10,
             decode=None,
             correct=True,
+            truncated=False,
         )
         with (root / "requests.jsonl").open("w") as stream:
-            print(json.dumps(dict(phase="warmup", end=start + 29 * NS)), file=stream)
+            print(json.dumps(dict(phase="warmup", end=start + 89 * NS)), file=stream)
             for offset in range(0, 118, 3):
                 print(
                     json.dumps(
@@ -118,6 +124,12 @@ def create(root, offset, reserve):
             )
 
 
+def demo(base):
+    base.mkdir(mode=0o700)
+    for i, reserve in enumerate([None, None, 100, 200, 200, 100, 200, 100, 100, 200]):
+        create(base / f"demo-{i}", 300 * i + 1, reserve)
+
+
 class Evidence(unittest.TestCase):
     def test_block(self):
         with (
@@ -127,7 +139,7 @@ class Evidence(unittest.TestCase):
             base = Path(folder)
             roots = [base / str(i) for i in range(6)]
             for i, reserve in enumerate([None, None, 100, 200, 200, 100]):
-                create(roots[i], 200 * i + 1, reserve)
+                create(roots[i], 300 * i + 1, reserve)
             compare(roots, base / "report")
             self.assertIn(
                 "descriptive only", read(base / "report/summary.json")["result"]

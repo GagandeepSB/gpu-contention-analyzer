@@ -108,6 +108,11 @@ def capture(root, build, seconds, hz, telemetry=True):
                     for name, child in children.items():
                         if child.poll() is not None:
                             raise RuntimeError(name + " exited")
+                    if (
+                        sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+                        >= 128 * 1024**2
+                    ):
+                        raise RuntimeError("trace budget reached")
                     disk = os.statvfs(root)
                     if disk.f_bavail * disk.f_frsize < 64 * 1024**2:
                         raise RuntimeError("disk reserve reached")

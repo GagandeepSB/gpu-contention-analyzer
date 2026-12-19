@@ -4,6 +4,31 @@ from frames import effect, frames
 
 
 class Presentation(unittest.TestCase):
+    def test_phase_crossing_is_late_and_not_a_gap(self):
+        rows = []
+        for i, (commit, present) in enumerate(
+            [(10, 20), (30, 110), (40, 0), (50, None)]
+        ):
+            rows.append(dict(id=i, commit_ns=commit))
+            if present is not None:
+                rows.append(
+                    dict(
+                        id=i,
+                        present_ns=present,
+                        refresh_ns=16_666_667,
+                        received_ns=max(present, commit) + 1,
+                        output=1,
+                    )
+                )
+        data = frames(rows, 0, 100, 60)
+        self.assertEqual(data["late"], 1)
+        self.assertEqual(data["discarded"], 1)
+        self.assertEqual(data["unresolved"], 1)
+        self.assertEqual(data["latency_ms"]["n"], 1)
+        self.assertEqual(data["gap_ms"]["n"], 0)
+        self.assertEqual(data["discard_fraction"], 0.5)
+        self.assertIsNone(frames([], 0, 100, 60)["discard_fraction"])
+
     def test_discontinuities_split_gaps(self):
         rows = []
         presentations = [

@@ -22,6 +22,22 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result["disk_limit_mib"], 8 * 128)
         self.assertTrue(result["stop_conditions"])
 
+    def test_reverse_baab_expands_with_unique_ids(self):
+        source = json.loads(
+            (Path(__file__).parent / "plans" / "example.json").read_text()
+        )
+        source["order"] = ["B", "A", "A", "B"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_text(json.dumps(source))
+            result = dry_run(path)
+        self.assertEqual(
+            [trial["configuration"] for trial in result["trials"]],
+            ["B", "A", "A", "B"] * len(source["workloads"]),
+        )
+        ids = [trial["id"] for trial in result["trials"]]
+        self.assertEqual(len(ids), len(set(ids)))
+
     def test_rejects_invalid_plans(self):
         source = json.loads(
             (Path(__file__).parent / "plans" / "example.json").read_text()

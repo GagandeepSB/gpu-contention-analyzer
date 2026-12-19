@@ -116,6 +116,8 @@ def requests(rows, start, end, issues):
 
 def inspect(root, idle):
     m = read(root / "trial.json")
+    if m.get("v") != 1:
+        raise ValueError("unsupported trial schema")
     f = analyze(root)
     issues = f["reasons"].copy()
     if m.get("graphics") != "no match":
@@ -143,9 +145,12 @@ def inspect(root, idle):
     data = dict(
         start=start,
         end=end,
+        capture_start=m["start"],
+        capture_end=m["end"],
         name=root.name,
         issues=issues,
-        environment=scene,
+        synthetic=m.get("synthetic", False),
+        environment=scene + [m.get("synthetic", False)],
         **gpu,
         **f,
     )
@@ -166,6 +171,7 @@ def inspect(root, idle):
                     issues.extend(
                         f"{phase} {reason}" for reason in data[phase]["reasons"]
                     )
+        data["binding"] = m.get("binding")
         data["reserve"] = m["reserve"]
         if (
             not m.get("precision")
@@ -258,14 +264,23 @@ def decide(rows, metrics=None):
     )
 
 
+def workload_group(settings):
+    if isinstance(settings, list) and len(settings) >= 3:
+        fixture, cache = settings[0], settings[2]
+        if all(isinstance(v, str) and v for v in (fixture, cache)):
+            return fixture, cache
+    return None, None
+
+
 def blocks(rows):
     reports = []
     for i in range(2, len(rows), 4):
         trials = rows[i : i + 4]
         report = dict(trials=[t["name"] for t in trials])
         settings = trials[0].get("settings")
-        if settings and all(t.get("settings") == settings for t in trials):
-            report.update(fixture=settings[0], cache=settings[2])
+        fixture, cache = workload_group(settings)
+        if fixture and all(t.get("settings") == settings for t in trials):
+            report.update(fixture=fixture, cache=cache)
         report["result"] = decide(rows[:2] + trials, report)
         reports.append(report)
     return reports
@@ -285,7 +300,127 @@ def terminal(root):
         return "invalid"
 
 
-def compare(roots, out):
+def qualify(rows, gap_limit, long_limit):
+    """Require an independent reverse block in each workload/cache group."""
+    groups = {}
+    for i, t in enumerate(rows[2:]):
+        key = workload_group(t.get("settings"))
+        if i % 4 == 0:
+            block_key = key
+        elif key != block_key:
+            key = (None, None)
+        groups.setdefault(key, []).append(t)
+    if (None, None) in groups:
+        return [
+            dict(
+                fixture="unknown",
+                cache="unknown",
+                trials=[r["name"] for r in rows[2:]],
+                result="insufficient evidence — unassigned trial or mixed block",
+            )
+        ]
+    results = []
+    for (fixture, cache), trials in groups.items():
+        item = dict(fixture=fixture, cache=cache, trials=[t["name"] for t in trials])
+        item["result"] = rank(rows[:2], trials, item, gap_limit, long_limit)
+        results.append(item)
+    return results
+
+
+def rank(refs, trials, item, gap_limit, long_limit):
+    def exceeds(base, run):
+        return (
+            run["gap_ms"]["p99"] > base["gap_ms"]["p99"] * (1 + gap_limit)
+            or run["long_fraction"] - base["long_fraction"] > long_limit
+        )
+
+    if len(refs) != 2 or len(trials) != 8 or any(r["issues"] for r in refs + trials):
+        return "insufficient evidence — two complete matched blocks required"
+    if any(r["environment"] != refs[0]["environment"] for r in refs + trials) or any(
+        not t.get("binding")
+        or t.get("truncated") != 0
+        or "idle" not in t
+        or "recovery" not in t
+        or any(
+            t.get(k) != trials[0].get(k)
+            for k in ("binding", "settings", "model_config")
+        )
+        for t in trials
+    ):
+        return "insufficient evidence — missing phases or unmatched settings"
+    if exceeds(*refs) or exceeds(*refs[::-1]):
+        return "insufficient evidence — unstable idle"
+    order = [t["reserve"] for t in trials]
+    if len(set(order)) != 2:
+        return "insufficient evidence — two reserves required"
+    a, b = sorted(set(order))
+    if order != [a, b, b, a, b, a, a, b]:
+        return "insufficient evidence — require ABBA then BAAB"
+    rates = {a: [], b: []}
+    exclusions = {}
+    for t in trials:
+        rates[t["reserve"]].append(t["aggregate"])
+        if any(exceeds(ref, t["idle"]) for ref in refs):
+            exclusions[t["name"]] = "degraded starting idle"
+        elif exceeds(t["idle"], t["recovery"]):
+            exclusions[t["name"]] = "failed recovery"
+        elif any(exceeds(ref, t) for ref in [*refs, t["idle"]]):
+            exclusions[t["name"]] = "desktop tolerance exceeded"
+    item.update(
+        exclusions=exclusions,
+        reserve_mib=[a, b],
+        median_tokens_s=[median(rates[r]) for r in (a, b)],
+    )
+    if any(reason != "desktop tolerance exceeded" for reason in exclusions.values()):
+        return "insufficient evidence — unstable starting idle or recovery"
+    eligible = [
+        label
+        for r, label in [(a, "A"), (b, "B")]
+        if all(t["name"] not in exclusions for t in trials if t["reserve"] == r)
+    ]
+    if not eligible:
+        return "neither setting qualifies"
+    if len(eligible) == 1:
+        return eligible[0] + " is the sole qualifying setting"
+    noise = max(rates[a]) - min(rates[a])
+    delta = []
+    for i in range(0, len(trials), 2):
+        left, right = trials[i : i + 2]
+        stock, candidate = (left, right) if left["reserve"] == a else (right, left)
+        delta.append(candidate["aggregate"] - stock["aggregate"])
+    item.update(stock_range_tokens_s=noise, delta_tokens_s=delta)
+    if min(delta) < 0 < max(delta):
+        return "insufficient evidence — inconsistent pairs"
+    if abs(median(rates[b]) - median(rates[a])) <= noise:
+        return "tie within observed stock variation"
+    return (
+        "B" if median(rates[b]) > median(rates[a]) else "A"
+    ) + " faster under tested conditions"
+
+
+def verdict(d):
+    lines = [f"{d['fixture']} / {d['cache']} — {d['result']}"]
+    if "median_tokens_s" in d:
+        lines.append(
+            "Median aggregate tokens/s "
+            + ", ".join(
+                f"{name} ({reserve} MiB) {rate:.3f}"
+                for name, reserve, rate in zip(
+                    "AB", d["reserve_mib"], d["median_tokens_s"]
+                )
+            )
+        )
+    if "stock_range_tokens_s" in d:
+        lines.append(
+            f"Stock range {d['stock_range_tokens_s']:.3f} tokens/s across four trials."
+        )
+    lines.extend(
+        f"{name} excluded for {why}" for name, why in d.get("exclusions", {}).items()
+    )
+    return "\n\n".join(lines)
+
+
+def compare(roots, out, tolerance=None):
     rows = []
     for i, root in enumerate(roots):
         try:
@@ -298,18 +433,31 @@ def compare(roots, out):
         if r["status"] != "complete":
             r["issues"].append(r["status"])
         rows.append(r)
+    decisions = []
     reports = []
     if len(set(p.resolve() for p in roots)) != len(rows) or len(
         {r["name"] for r in rows}
     ) != len(rows):
         result = "insufficient evidence — duplicate capture"
     elif any(
-        "end" in left and "start" in right and left["end"] > right["start"]
+        "end" in left
+        and "start" in right
+        and left["capture_end"] > right["capture_start"]
         for left, right in zip(rows, rows[1:])
     ):
         result = "insufficient evidence — overlapping or unordered captures"
     else:
-        reports = blocks(rows)
+        if tolerance is not None:
+            if len(tolerance) != 2 or not all(
+                type(x) in (int, float) and 0 <= x <= 1 for x in tolerance
+            ):
+                raise ValueError("use two fractions between zero and one")
+            decisions = qualify(rows, *tolerance)
+        reports = blocks(
+            [dict(row, issues=row["issues"].copy()) for row in rows]
+            if decisions
+            else rows
+        )
         result = (
             "\n\n".join(
                 f"{r.get('fixture', 'unknown')} / {r.get('cache', 'unknown')} ({', '.join(r['trials'])}) — {r['result']}"
@@ -317,10 +465,29 @@ def compare(roots, out):
             )
             or "insufficient evidence — no trials"
         )
+    if decisions:
+        result = (
+            f"Gap tolerance {tolerance[0]:.2%}, long-gap increase {100 * tolerance[1]:.2f} percentage points.\n\n"
+            + "\n\n".join(map(verdict, decisions))
+            + "\n\nSeparate exploratory checks at 20% and 1 percentage point follow.\n\n"
+            + result.replace(
+                " Results are descriptive only pending tolerance and noise calibration.",
+                "",
+            )
+        )
+    if any(r.get("synthetic") for r in rows):
+        result = "SYNTHETIC FIXTURE — no hardware evidence.\n\n" + result
     out.mkdir(mode=0o700, parents=True)
     save(
         out / "summary.json",
-        dict(metric_version=1, result=result, rows=rows, blocks=reports),
+        dict(
+            metric_version=2,
+            tolerance=tolerance,
+            qualification=decisions,
+            result=result,
+            rows=rows,
+            blocks=reports,
+        ),
     )
     with (out / "timeline.csv").open("w") as stream:
         writer = csv.writer(stream)
@@ -340,6 +507,7 @@ def compare(roots, out):
             "Decode",
             "E2E",
             "Aggregate",
+            "Gaps N",
             "Gap p99 ms",
             "Long %",
             "Min MiB",
@@ -368,6 +536,7 @@ def compare(roots, out):
                 str(r["truncated"]) if r.get("truncated") is not None else "—",
                 fmt(f.get("p50")) + "/" + fmt(f.get("p95")),
                 *[fmt(r.get(k)) for k in ("decode", "e2e", "aggregate")],
+                str(r.get("gap_ms", {}).get("n", "—")),
                 fmt(r.get("gap_ms", {}).get("p99")),
                 fmt(long * 100 if long is not None else None),
                 fmt(r.get("minimum_mib")),
@@ -386,7 +555,7 @@ def compare(roots, out):
         result
         + "\n\n"
         + "\n".join("| " + " | ".join(row) + " |" for row in table)
-        + "\n\nRates in tokens/s. E2E = end-to-end generated tokens divided by elapsed time. Aggregate uses the full measured interval.\n"
+        + "\n\nMetric version 2. Rates in tokens/s. E2E = end-to-end generated tokens divided by elapsed time. Aggregate uses the full measured interval.\n"
     )
     (out / "report.md").write_text(report)
     print(report)
