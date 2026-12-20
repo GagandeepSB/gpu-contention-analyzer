@@ -7,6 +7,7 @@ from pathlib import Path
 
 from gpucheck.compare import compare, read
 from gpucheck.evidence import summarize
+from gpucheck.report import trial_manifest
 from gpucheck.storage import save
 
 NS = 10**9
@@ -86,6 +87,7 @@ def create(root, offset, reserve):
             simulated=False,
             incomplete=False,
             skipped=0,
+            dropped=0,
             stop="duration",
             threshold_mib=512,
             origin_ns=start,
@@ -140,6 +142,56 @@ def demo(base):
 
 
 class Evidence(unittest.TestCase):
+    def test_dispatch_requires_live_recorder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            create(root, 1, 100)
+            path = root / "telemetry/manifest.json"
+            with self.assertRaises(ValueError):
+                trial_manifest(path, active=True)
+            active = dict(
+                read(path), incomplete=True, stop="unfinished", samples=0
+            )
+            save(path, active)
+            self.assertEqual(trial_manifest(path, active=True), active)
+            for change in (
+                dict(simulated=True),
+                dict(stop="signal"),
+                dict(skipped=1),
+                dict(dropped=1),
+                dict(threshold_mib=100),
+            ):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    save(path, dict(active, **change))
+                    trial_manifest(path, active=True)
+
+    def test_invalid_manifest_excludes_trial(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            base = Path(folder)
+            demo(base / "runs")
+            roots = sorted((base / "runs").iterdir())
+            cases = [
+                dict(v=True),
+                dict(incomplete=None),
+                dict(dropped=0.0),
+                dict(skipped=False),
+                dict(simulated=0),
+                dict(padding="x" * 65536),
+            ]
+            for root, change in zip(roots, cases):
+                path = root / "telemetry/manifest.json"
+                save(path, dict(read(path), **change))
+            compare(roots, base / "out", (0.1, 0.1))
+            report = read(base / "out/summary.json")
+            self.assertEqual(
+                [r["status"] for r in report["rows"][: len(cases)]],
+                ["invalid"] * len(cases),
+            )
+            self.assertIn("insufficient evidence", report["result"])
+
     def test_device_and_phase_coverage(self):
         with (
             tempfile.TemporaryDirectory() as folder,
