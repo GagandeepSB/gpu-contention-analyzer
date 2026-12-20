@@ -23,3 +23,11 @@ if "$tool" watch "$prefix/demo" 2>"$prefix/error"; then exit 1; fi
 grep 'line 1: oversized sample' "$prefix/error"
 rm "$tool" "$prefix/bin/gpucheck-report.py"
 rmdir "$prefix/bin"
+
+# Validate the optional unit against the isolated prefix without starting it.
+if command -v systemd-analyze >/dev/null && systemctl --user show >/dev/null 2>&1; then
+  cmake --install "$1" --prefix "$prefix"
+  sed "s|%h/.local/opt/gpucheck-dev|$prefix|" \
+    "$(dirname "$0")/../packaging/gpucheck.service" > "$prefix/gpucheck.service"
+  systemd-analyze --user verify "$prefix/gpucheck.service"
+fi

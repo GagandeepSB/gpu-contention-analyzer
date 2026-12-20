@@ -1,0 +1,20 @@
+[Unit]
+Description=GPU memory recorder for the current user
+
+[Service]
+Type=exec
+RuntimeDirectory=gpucheck-recorder-v1
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=no
+UMask=0077
+ExecStart=%h/.local/opt/gpucheck-dev/bin/gpucheck record --backend nvml --duration 3600 --out %t/gpucheck-recorder-v1/session
+KillSignal=SIGINT
+TimeoutStopSec=10
+Restart=on-success
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=default.target

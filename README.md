@@ -7,6 +7,8 @@ offline to find sustained low GPU memory. An incident does not establish cause.
 
 [Install, monitor a capture and remove the tools](docs/operations.md)
 
+[Architecture, compatibility and roadmap](docs/architecture.md)
+
 ## Try synthetic data
 
 Use CMake 3.20+, Make, a C++20 compiler, pkg-config, json-c 0.15+ development
