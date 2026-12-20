@@ -38,6 +38,7 @@ cmp SAMPLE.md runs/first/report.md
 cd "$out"
 prefix=$(mktemp -d)
 cmake --install source/build --prefix "$prefix"
+cmp source/LICENSE "$prefix/share/licenses/gpucheck/LICENSE"
 mv source relocated
 trap 'mv relocated source' EXIT
 (
@@ -48,5 +49,7 @@ trap 'mv relocated source' EXIT
 cmp demo.txt standalone.txt
 sha256sum standalone/synthetic-summary.json > standalone.sha256
 rm "$prefix/bin/gpucheck" "$prefix/bin/gpucheck-report.py"
+rm "$prefix/share/licenses/gpucheck/LICENSE"
+rmdir "$prefix/share/licenses/gpucheck" "$prefix/share/licenses" "$prefix/share"
 rmdir "$prefix/bin" "$prefix"
 sha256sum -c standalone.sha256
