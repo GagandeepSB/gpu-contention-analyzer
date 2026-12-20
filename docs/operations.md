@@ -187,3 +187,31 @@ Release remains gated on live qualification and an owner-selected license.
 Application changes and rollback are unavailable. The optional service
 has a unit validation check, but its login and rotation lifecycle still
 needs an opted-in session test.
+
+## Frame analysis benchmark
+
+The comparator validates and pairs frame records once per trial. It reuses
+the index for idle, measurement and recovery. Only the explicit analysis
+and capture commands need to save frame statistics. Evidence inspection
+leaves an existing frame summary untouched.
+
+On Python 3.12.16 with a historical coding trace of 54,300 rows, three
+equal time slices took 222.00 ms median CPU time with the original reader
+and 81.57 ms including index construction with the new reader (2.72×).
+After loading, the queries alone took 13.65 ms. That is 16.3× faster than
+reopening and parsing for each slice. The latter comparison applies only
+when the caller already holds the index. Neither figure measures inference
+speed. The slices exercise the parser and have no experimental meaning.
+
+Run from the repository root with a local trial directory. Each line gives
+total CPU ms, query CPU ms and a result checksum. All eight checksums must
+agree. Compare medians separately for each revision.
+
+```sh
+trial=runs/a1  # Replace with a local trial directory.
+before=$(mktemp -d)
+git archive b260c2b gpucheck | tar -x -C "$before"
+for revision in "$before" . . "$before" . "$before" "$before" .; do
+  PYTHONPATH="$revision" python3 tests/bench_frames.py "$trial"
+done
+```

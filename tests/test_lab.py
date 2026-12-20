@@ -1,9 +1,22 @@
 import unittest
 
-from gpucheck.frames import effect, frames
+from gpucheck.frames import effect, frames, index_frames, measure
 
 
 class Presentation(unittest.TestCase):
+    def test_reused_index_accepts_reordered_rows_and_rejects_missing_ids(self):
+        rows = [
+            dict(id=1, present_ns=105, received_ns=106, output=1, refresh_ns=1),
+            dict(id=1, commit_ns=100),
+            dict(id=0, commit_ns=10),
+        ]
+        index = index_frames(rows)
+        self.assertEqual(measure(index, 0, 100, 60)["unresolved"], 1)
+        self.assertEqual(measure(index, 100, 110, 60)["latency_ms"]["n"], 1)
+        for invalid in (rows[1:2], rows[:2], rows[::2], rows + rows[:1]):
+            with self.assertRaises(ValueError):
+                index_frames(invalid)
+
     def test_phase_crossing_is_late_and_not_a_gap(self):
         rows = []
         for i, (commit, present) in enumerate(
