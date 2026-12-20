@@ -33,3 +33,20 @@ done
 diff -r runs/first runs/second
 grep 'B faster' runs/first/report.md
 cmp SAMPLE.md runs/first/report.md
+
+# Hide both the extracted checkout and its build before using the install.
+cd "$out"
+prefix=$(mktemp -d)
+cmake --install source/build --prefix "$prefix"
+mv source relocated
+trap 'mv relocated source' EXIT
+(
+  cd "$prefix"
+  bin/gpucheck record --backend fake --duration 4 --out "$out/standalone"
+  bin/gpucheck report "$out/standalone" > "$out/standalone.txt"
+)
+cmp demo.txt standalone.txt
+sha256sum standalone/synthetic-summary.json > standalone.sha256
+rm "$prefix/bin/gpucheck" "$prefix/bin/gpucheck-report.py"
+rmdir "$prefix/bin" "$prefix"
+sha256sum -c standalone.sha256

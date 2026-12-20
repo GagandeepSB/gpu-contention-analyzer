@@ -1,10 +1,10 @@
 # Release and operations guide
 
-This repository currently builds from source. It does not define a package,
-installer, or CMake install target. Treat a release as a reviewed source
-checkout and build it on the target machine. Keep the checkout in place while
-using `gpucheck`, because the executable locates its Python reporting script
-in the source tree.
+The release candidate is a source archive identified by its full Git
+revision. CMake installs the recorder and its Python reporting script
+together. Keep the Python interpreter selected at build time available at
+the same path. Only the presentation and inference lab needs the checkout
+after installation.
 
 ## Fresh CPU-only build and demo
 
@@ -26,6 +26,24 @@ The synthetic clock advances without sleeping. The expected demo has 40
 samples and one alert at 1.000 seconds, recovered at 3.100 seconds. Use a new
 output directory for each recording. This verifies the local CPU build and
 synthetic replay. It does not qualify GPU sampling or live desktop behavior.
+
+## Verify a private install
+
+Use a fresh prefix for each revision. From the CPU build above, run
+
+```sh
+prefix=$(mktemp -d)
+cmake --install build-cpu --prefix "$prefix"
+"$prefix/bin/gpucheck" --version
+"$prefix/bin/gpucheck" report runs/smoke
+rm "$prefix/bin/gpucheck" "$prefix/bin/gpucheck-report.py"
+rmdir "$prefix/bin" "$prefix"
+```
+
+The archive check also moves the extracted source and build away, compares
+installed and build-tree demo output, and verifies that uninstall preserves
+the recording summary. See [local monitoring](docs/operations.md) for a
+persistent native installation and the optional user service.
 
 ## Live observation prerequisites
 
@@ -90,13 +108,16 @@ sensitive file patterns in Git. It is not a complete privacy review.
 
 ## Rollback
 
-There is no installed package to downgrade. Stop any running recorder or lab
-process. Preserve run directories only if needed, then switch the checkout to
-the previously reviewed source revision and rebuild it in a separate build
-directory. Keep recordings from different revisions in distinct output
-directories. To remove a local checkout build and demo data, delete only the
-build directory and run directories you have chosen to discard. This does not
-remove system dependencies installed separately.
+Install the new revision in a separate private prefix and verify its demo
+before switching commands to that prefix. Keep the previous prefix for
+rollback. Stop any active capture before switching back. If using the
+optional service, copy any needed runtime trace **before** stopping the
+unit. Stopping it removes the runtime directory. Restore the previous
+reviewed build at the prefix the unit uses before restarting it.
+
+Keep recordings separate from the installation. Use the removal commands
+in [local monitoring](docs/operations.md) only for a dedicated prefix.
+System dependencies remain installed.
 
 ## Tested environment matrix
 
@@ -105,6 +126,6 @@ remove system dependencies installed separately.
 | Documented source build | CMake 3.20+, Make, C++20, pkg-config, json-c 0.15+, Python 3.10+ | Prerequisites stated in README. Broad version range not independently qualified here |
 | CPU-only build and synthetic replay | `-DNVML=OFF -DWAYLAND=OFF`. README demo sequence | Documented. Synthetic expected output is 40 samples and one alert |
 | Named tested platform | Omarchy, GCC 16.2, CMake 4.5.1, json-c 0.19, Python 3.14 | README reports tested |
-| Live NVIDIA sampling | NVIDIA driver/NVML and procfs | Prerequisites documented. No live qualification claim |
+| Live NVIDIA sampling | RTX 5060, driver 620.85.02 | [Idle and overhead measurements](docs/operations.md#measured-scope). Inference qualification pending |
 | Wayland presentation lab | Wayland compositor and protocol development tools | Prerequisites documented. No live qualification claim |
 | Local model replay | Existing loopback API server | Optional. No server compatibility matrix claimed |
