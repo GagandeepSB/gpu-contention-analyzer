@@ -1,6 +1,7 @@
 """Replay a recorder trace without importing live capture dependencies."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -27,7 +28,7 @@ def samples(path, complete, dropped=0, *, with_size=False, follow=False):
                 raise ValueError(f"line {seq + 2}: oversized sample")
             if follow and not line.endswith(b"\n"):
                 stream.seek(offset)
-                yield offset
+                yield offset, os.fstat(stream.fileno())
                 continue
             if not line:
                 break
@@ -338,12 +339,23 @@ def monitor(root: Path) -> None:
             latest = row
             continue
         previous = pressure.sequence
-        state = _validate_manifest(_read_manifest(manifest), bool(prefix))
-        if state["origin_ns"] != origin or state["threshold_mib"] != threshold:
+        offset, opened = row
+        try:
+            state = _validate_manifest(_read_manifest(manifest), bool(prefix))
+            current = path.stat()
+        except FileNotFoundError as exc:
+            raise ValueError("capture changed; reconnect") from exc
+        if (
+            not os.path.samestat(opened, current)
+            or current.st_size < offset
+            or state["origin_ns"] != origin
+            or state["threshold_mib"] != threshold
+            or state.get("gpu_uuid") != meta.get("gpu_uuid")
+        ):
             raise ValueError("capture changed; reconnect")
         done = not state["incomplete"]
         if done and (
-            row != path.stat().st_size
+            offset != current.st_size
             or previous + 1 != state["samples"]
             or lost
         ):

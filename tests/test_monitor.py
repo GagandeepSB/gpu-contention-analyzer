@@ -11,6 +11,68 @@ from gpucheck.report import monitor, report
 
 
 class MonitorTest(unittest.TestCase):
+    def test_reject_changed_capture_before_publishing_completion(self):
+        for change in ("replace", "truncate", "device", "delete", "manifest"):
+            with self.subTest(change=change):
+                self._check_changed_capture(change)
+
+    def _check_changed_capture(self, change):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            manifest = root / "manifest.json"
+            trace = root / "events.jsonl"
+            meta = dict(
+                v=1,
+                clock="CLOCK_MONOTONIC",
+                origin_ns=1,
+                simulated=False,
+                samples=0,
+                incomplete=True,
+                dropped=0,
+                threshold_mib=512,
+                stop="unfinished",
+                gpu_uuid="GPU-a",
+            )
+            manifest.write_text(json.dumps(meta))
+            sample = dict(
+                v=1,
+                seq=0,
+                t_ns=1,
+                end_ns=2,
+                kind="sample",
+                source="nvml",
+                free_bytes=1,
+                error=None,
+            )
+            trace.write_text(json.dumps(sample) + "\n")
+
+            def finish(_):
+                if change == "replace":
+                    replacement = root / "new"
+                    replacement.write_text(
+                        json.dumps(dict(sample, free_bytes=2)) + "\n"
+                    )
+                    replacement.replace(trace)
+                elif change == "delete":
+                    trace.unlink()
+                elif change == "manifest":
+                    manifest.unlink()
+                    return
+                elif change == "truncate":
+                    trace.write_bytes(b"")
+                else:
+                    meta["gpu_uuid"] = "GPU-b"
+                meta.update(samples=1, incomplete=False, stop="duration")
+                manifest.write_text(json.dumps(meta))
+
+            with (
+                patch("time.sleep", finish),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+                self.assertRaisesRegex(ValueError, "capture changed"),
+            ):
+                monitor(root)
+            self.assertFalse(json.loads(out.getvalue())["complete"])
+
     def test_revalidate_after_partial_line(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
