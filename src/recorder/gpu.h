@@ -64,15 +64,16 @@ struct Gpu {
       error = "no visible GPUs";
       return;
     }
+    const char *requested = std::getenv("GPUCHECK_GPU_UUID");
     if (!rc) {
-      if (const char *uuid = std::getenv("GPUCHECK_GPU_UUID")) {
+      if (requested) {
         auto by_uuid =
             Load<int (*)(const char *, Device *)>("nvmlDeviceGetHandleByUUID");
-        if (!by_uuid || !*uuid) {
+        if (!by_uuid || !*requested) {
           error = "UUID selection unavailable or empty";
           return;
         }
-        rc = by_uuid(uuid, &device);
+        rc = by_uuid(requested, &device);
       } else {
         if (count != 1) {
           error = "select GPUCHECK_GPU_UUID";
@@ -89,6 +90,11 @@ struct Gpu {
     auto identity =
         Load<int (*)(Device, char *, unsigned)>("nvmlDeviceGetUUID");
     if (identity && identity(device, uuid, sizeof(uuid))) uuid[0] = 0;
+    if (!*uuid || (requested && std::string(uuid) != requested)) {
+      uuid[0] = 0;
+      error = "cannot verify selected GPU UUID";
+      return;
+    }
     if (model && model(device, name, sizeof name)) name[0] = 0;
     if (version && version(driver, sizeof driver)) driver[0] = 0;
 #endif
