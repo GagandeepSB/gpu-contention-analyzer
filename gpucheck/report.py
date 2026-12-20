@@ -320,7 +320,7 @@ def _read_manifest(path: Path) -> dict:
     return decode_record(data)
 
 
-def _validate_manifest(m: dict, simulated: bool) -> dict:
+def _validate_manifest(m: dict, simulated: bool | None) -> dict:
     if (
         not all(
             integer(m.get(k))
@@ -329,7 +329,8 @@ def _validate_manifest(m: dict, simulated: bool) -> dict:
         or m["v"] != 1
         or m.get("clock") != "CLOCK_MONOTONIC"
         or not 0 < m["threshold_mib"] < 768
-        or m.get("simulated") is not simulated
+        or type(m.get("simulated")) is not bool
+        or (simulated is not None and m["simulated"] is not simulated)
         or type(m.get("incomplete")) is not bool
         or not isinstance(m.get("stop"), str)
         or (
@@ -339,6 +340,23 @@ def _validate_manifest(m: dict, simulated: bool) -> dict:
     ):
         raise ValueError("invalid capture manifest")
     return m
+
+
+def trial_manifest(path: Path, *, active: bool = False) -> dict:
+    """Validate the telemetry schema and require a running recorder for dispatch."""
+    meta = _validate_manifest(_read_manifest(path), None)
+    if not integer(meta.get("skipped")):
+        raise ValueError("invalid skipped count")
+    if active and (
+        meta["simulated"]
+        or not meta["incomplete"]
+        or meta["stop"] != "unfinished"
+        or meta["dropped"]
+        or meta["skipped"]
+        or meta["threshold_mib"] != 512
+    ):
+        raise ValueError("expected active live recorder")
+    return meta
 
 
 def monitor(root: Path) -> None:

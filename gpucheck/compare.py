@@ -8,7 +8,13 @@ from statistics import median
 from typing import Protocol
 
 from gpucheck.frames import distribution, effect, measure, read_frames, summary
-from gpucheck.report import Pressure, decode_record, integer, samples
+from gpucheck.report import (
+    Pressure,
+    decode_record,
+    integer,
+    samples,
+    trial_manifest,
+)
 from gpucheck.storage import save
 
 
@@ -26,14 +32,12 @@ def telemetry(
 ) -> dict:
     """Check recorder integrity and summarize the requested interval."""
     folder = root / "telemetry"
-    m = read(folder / "manifest.json")
+    m = trial_manifest(folder / "manifest.json")
     if (
-        m["v"] != 1
-        or m["clock"] != "CLOCK_MONOTONIC"
-        or m["simulated"]
+        m["simulated"]
         or m["incomplete"]
         or m["skipped"]
-        or m.get("dropped", 0)
+        or m["dropped"]
         or m["stop"] != "duration"
         or m["threshold_mib"] != 512
     ):
@@ -691,7 +695,7 @@ def timeline(root: Path, row: dict, writer: RowWriter) -> None:
                         )
                     )
     folder = root / "telemetry"
-    origin = read(folder / "manifest.json")["origin_ns"]
+    origin = trial_manifest(folder / "manifest.json")["origin_ns"]
     for x in samples(folder / "events.jsonl", True):
         at = origin + x["t_ns"]
         if start <= at < end:

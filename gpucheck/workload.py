@@ -14,7 +14,7 @@ from urllib.parse import SplitResult, urlsplit
 from gpucheck.capture import capture, now
 from gpucheck.display import check_display
 from gpucheck.guard import Watchdog, lead_deadline, limits
-from gpucheck.report import decode_record
+from gpucheck.report import decode_record, trial_manifest
 from gpucheck.storage import save
 
 FIXTURES = {
@@ -351,7 +351,7 @@ def run(a: Namespace) -> None:
             m["lead_ms"] = a.lead_ms
         time.sleep(1)
         folder = a.root / "telemetry"
-        w.origin = decode_record((folder / "manifest.json").read_text())[
+        w.origin = trial_manifest(folder / "manifest.json", active=True)[
             "origin_ns"
         ]
         with (
