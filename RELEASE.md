@@ -37,6 +37,8 @@ cmake --install build-cpu --prefix "$prefix"
 "$prefix/bin/gpucheck" --version
 "$prefix/bin/gpucheck" report runs/smoke
 rm "$prefix/bin/gpucheck" "$prefix/bin/gpucheck-report.py"
+rm "$prefix/share/licenses/gpucheck/LICENSE"
+rmdir "$prefix/share/licenses/gpucheck" "$prefix/share/licenses" "$prefix/share"
 rmdir "$prefix/bin" "$prefix"
 ```
 
@@ -90,7 +92,7 @@ sensitive file patterns in Git. It is not a complete privacy review.
 
 ## Release checklist
 
-- [ ] Verify repository ownership and license before publication.
+- [ ] Verify ownership, the [Apache 2.0 license](LICENSE) and third-party notices before publication.
 - [ ] Run `bash archive.sh` at the reviewed revision. From the printed directory,
       run `sha256sum -c SHA256SUMS` and review demo.txt.
 

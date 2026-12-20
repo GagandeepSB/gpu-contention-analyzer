@@ -58,6 +58,8 @@ Stop any active capture and viewer first. These commands preserve recordings.
 ```sh
 prefix="$HOME/.local/opt/gpucheck-dev"
 rm "$prefix/bin/gpucheck" "$prefix/bin/gpucheck-report.py"
+rm "$prefix/share/licenses/gpucheck/LICENSE"
+rmdir "$prefix/share/licenses/gpucheck" "$prefix/share/licenses" "$prefix/share"
 rmdir "$prefix/bin" "$prefix"
 ```
 
@@ -214,7 +216,7 @@ The installed automatic cache policy alone supplies no verified reserve pair.
    competing workload. Keep the interaction sequence and timing identical
    across conditions. Exclude unrelated activity and power profile changes.
 
-Release remains gated on live qualification and an owner-selected license.
+The owner selected [Apache 2.0](../LICENSE). Live qualification remains open.
 Application changes and rollback are unavailable. Run `bash tests/service.sh`
 after a native build to test rotation, private directory permissions, stop
 and failure handling with transient user units and mock NVML. This passed

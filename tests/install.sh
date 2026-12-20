@@ -4,6 +4,7 @@ set -euo pipefail
 prefix=$(mktemp -d)
 trap 'rm -rf "$prefix"' EXIT
 cmake --install "$1" --prefix "$prefix"
+cmp "$(dirname "$0")/../LICENSE" "$prefix/share/licenses/gpucheck/LICENSE"
 tool=$prefix/bin/gpucheck
 "$tool" --help
 "$tool" --version | grep 'trace v1'
@@ -22,6 +23,8 @@ printf 'x%065536d\n' 0 > "$prefix/demo/synthetic-events.jsonl"
 if "$tool" watch "$prefix/demo" 2>"$prefix/error"; then exit 1; fi
 grep 'line 1: oversized sample' "$prefix/error"
 rm "$tool" "$prefix/bin/gpucheck-report.py"
+rm "$prefix/share/licenses/gpucheck/LICENSE"
+rmdir "$prefix/share/licenses/gpucheck" "$prefix/share/licenses" "$prefix/share"
 rmdir "$prefix/bin"
 
 # Validate the optional unit against the isolated prefix without starting it.

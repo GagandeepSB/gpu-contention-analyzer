@@ -269,3 +269,7 @@ Run `bash check.sh` before committing. Follow the Google
 [Python](https://google.github.io/styleguide/pyguide.html) and
 [shell](https://google.github.io/styleguide/shellguide.html) guides.
 CI checks Google clang-format, Ruff with an 80-column target and ShellCheck.
+
+## License
+
+GPU Contention Analyzer is licensed under the [Apache License 2.0](LICENSE).

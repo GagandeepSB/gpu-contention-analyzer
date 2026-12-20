@@ -8,6 +8,7 @@ if git ls-files | grep -E '(^|/)(runs|private|\.local|build[^/]*)/|\.(jsonl|log|
   exit 1
 fi
 test -s README.md
+echo "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE" | sha256sum -c -
 python3 -c 'import xml.etree.ElementTree as ET; ET.parse("assets/icon.svg")'
 shellcheck ./*.sh tests/*.sh
 if test -f CMakeLists.txt; then
