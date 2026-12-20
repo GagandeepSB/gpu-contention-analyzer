@@ -7,6 +7,7 @@ from pathlib import Path
 from gpucheck.capture import capture
 from gpucheck.compare import compare
 from gpucheck.display import DisplayError
+from gpucheck.evidence import summarize
 from gpucheck.frames import analyze, effect
 from gpucheck.plan import dry_run
 from gpucheck.workload import run
@@ -64,7 +65,10 @@ def main():
     )
     s.add_argument("--out", type=Path, required=True)
     sub.add_parser("plan").add_argument("path", type=Path)
+    sub.add_parser("evidence").add_argument("root", type=Path)
     a = parser.parse_args()
+    if a.command == "evidence":
+        return print(json.dumps(summarize(a.root), indent=2, allow_nan=False))
     if a.command == "plan":
         try:
             return print(json.dumps(dry_run(a.path), indent=2))

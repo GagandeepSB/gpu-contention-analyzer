@@ -143,3 +143,47 @@ no skips or drops. Median process CPU time was 34.20 ms (A) and 33.12 ms
 One B run had a 2.985 ms p99 sample duration (end minus start), above
 the worst A run at 0.561 ms. The short runs varied too much to conclude
 that overall CPU time or tail latency improved. No inference ran.
+
+## Inference evidence
+
+Two historical Qwen4 35B A3B compact trials used Strata 0.2.33 on the
+RTX 5060 desktop above. Each measured 120 seconds after 30 seconds of
+warmup. Recompute a row with `python3 lab.py evidence TRIAL_DIRECTORY`.
+Aggregate throughput divides completed output tokens by the full measured
+interval. First-token times and probe presentation gaps are in milliseconds.
+
+| Fixture | Matched/completed | Tokens/s | First p50 / p99 | Gap p99 / max | Minimum free MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Coding | 153/153 | 52.28 | 98.09 / 574.89 | 6.259 / 90.938 | 614.81 |
+| Short | 730/730 | 24.33 | 66.36 / 455.51 | 6.224 / 41.088 | 632.81 |
+
+Both had zero failures, truncations, cutoffs and discarded frames. Neither
+triggered a sustained warning below 512 MiB. The longest coding gap still
+spanned about 15 refresh intervals. These observations cannot identify its
+cause. The fixtures have different output lengths and each ran only once.
+
+Neither trial bound reserve, precision or context to a settings snapshot
+or included both idle and recovery controls. Keep them out of comparisons.
+The installed automatic cache policy alone supplies no verified reserve pair.
+
+### Qualification checklist
+
+1. Use an isolated loopback server with two supported, verified reserve
+   settings. Record effective settings privately. Never infer the reserve
+   from free memory or edit old trial files to fill missing fields.
+2. Set operator-approved positive `GPUCHECK_MIN_FREE_MIB`,
+   `GPUCHECK_PRESSURE_MS`, `GPUCHECK_HEARTBEAT_MS` and
+   `GPUCHECK_SILENCE_MS`. Check the supervisor, kernel monitoring, model
+   identity and visible display before dispatch. Stop on loss of monitoring.
+3. Capture two stable idle references. For each workload and cache state
+   run ABBA then BAAB on the same boot, with idle, warmup, measurement and
+   recovery inside each trial. Preserve aborted runs separately. Compare
+   with tolerances fixed in advance and inspect exclusions and paired effects.
+4. Repeat separately for a fixed desktop interaction and any user-started
+   competing workload. Keep the interaction sequence and timing identical
+   across conditions. Exclude unrelated activity and power profile changes.
+
+Release remains gated on live qualification and an owner-selected license.
+Application changes and rollback are unavailable. The optional service
+has a unit validation check, but its login and rotation lifecycle still
+needs an opted-in session test.
