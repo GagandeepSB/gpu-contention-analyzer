@@ -5,6 +5,17 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 export LD_LIBRARY_PATH="$2"
 unset GPUCHECK_GPU_UUID
+LD_LIBRARY_PATH="$3" "$1" doctor | grep 'missing driver symbols'
+MOCK_NONE=1 "$1" doctor | grep 'no visible GPUs'
+MOCK_MULTI=1 "$1" doctor | grep 'select GPUCHECK_GPU_UUID'
+MOCK_MULTI=1 GPUCHECK_GPU_UUID=GPU-test "$1" doctor | grep '2 visible GPU'
+GPUCHECK_GPU_UUID="" "$1" doctor | grep 'UUID selection unavailable or empty'
+MOCK_WRONG_ID=1 GPUCHECK_GPU_UUID=GPU-test "$1" doctor | grep 'cannot verify selected GPU UUID'
+MOCK_NO_ID=1 "$1" doctor | grep "cannot verify selected GPU UUID"
+MOCK_NO_ID=1 GPUCHECK_GPU_UUID=GPU-test "$1" doctor | grep 'cannot verify selected GPU UUID'
+MOCK_WRONG_ID=1 GPUCHECK_GPU_UUID=GPU-test "$1" record --backend nvml --duration 1 --out "$dir/rejected"
+grep -q '"gpu_uuid":null' "$dir/rejected/manifest.json"
+grep -q '"error":"cannot verify selected GPU UUID"' "$dir/rejected/events.jsonl"
 GPUCHECK_GPU_UUID=GPU-invalid "$1" doctor | grep "permission denied"
 GPUCHECK_GPU_UUID=GPU-test DENIED=1 "$1" doctor | grep "1 visible GPU"
 DENIED=1 "$1" doctor | grep 'permission denied'

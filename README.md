@@ -92,7 +92,7 @@ The enabled NVML lane tests a mock driver without requiring GPU hardware.
 NVML signatures and units follow the NVIDIA go-nvml API 13 header.
 The temperature query uses the legacy driver entry point.
 
-Select one GPU by index or set `GPUCHECK_GPU_UUID` for stable selection.
+Explicit selection requires the full UUID. If the driver cannot confirm the UUID for automatic or explicit selection, GPU readings stay unavailable and the manifest records the error.
 Use `watch` for live warnings and `report` for incident windows in the original trace.
 The analyzer never tunes applications automatically. The device sampler queues up to 4,096 samples. On overflow it drops the oldest pending sample, stops sampling and marks the capture incomplete. Always check the manifest before using events. A writer failure preserves the partial trace for diagnosis. Synthetic replay writes synchronously.
 It does not identify other workloads or certify an idle baseline.
