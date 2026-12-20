@@ -2,27 +2,31 @@
 
 import json
 import math
+from pathlib import Path
 
 from gpucheck.storage import save
 
 
-def percentile(values, p):
-    """Return the nearest-rank percentile or None for empty input."""
-    return (
-        sorted(values)[math.ceil(len(values) * p / 100) - 1] if values else None
-    )
-
-
 def distribution(values):
     """Summarize sample count and median and tail percentiles."""
+    ordered = sorted(values)
+    n = len(ordered)
     return {
-        "n": len(values),
-        **{f"p{p}": percentile(values, p) for p in (50, 95, 99)},
+        "n": n,
+        **{
+            f"p{p}": ordered[math.ceil(n * p / 100) - 1] if n else None
+            for p in (50, 95, 99)
+        },
     }
 
 
 def frames(rows, start, end, hz):
     """Match commits to feedback and measure continuous presentation gaps."""
+    return measure(index_frames(rows), start, end, hz)
+
+
+def index_frames(rows) -> dict:
+    """Validate once and pair feedback by ID, independent of arrival order."""
     commits = {}
     feedback = {}
     for row in rows:
@@ -32,22 +36,32 @@ def frames(rows, start, end, hz):
         target = commits if "commit_ns" in row else feedback
         if i in target:
             raise ValueError("duplicate frame ID")
-        target[i] = row
-    if feedback.keys() - commits.keys() or set(commits) != set(
-        range(len(commits))
+        target[i] = row["commit_ns"] if target is commits else row
+    # N distinct nonnegative IDs below N cover exactly 0 through N - 1.
+    if any(i >= len(commits) for i in commits) or any(
+        i not in commits for i in feedback
     ):
         raise ValueError("unmatched frame ID")
+    return {i: (t, feedback.get(i)) for i, t in commits.items()}
+
+
+def read_frames(root: Path) -> dict:
+    """Load one private trace without writing derived files."""
+    with (root / "frames.jsonl").open() as stream:
+        return index_frames(map(json.loads, stream))
+
+
+def measure(index: dict, start: int, end: int, hz: float) -> dict:
+    """Compute independent statistics for a half-open phase."""
     visible = []
     lat = []
     outputs = set()
     discarded = unresolved = 0
     periods = []
     late = 0
-    for i, c in commits.items():
-        t = c["commit_ns"]
+    for t, f in index.values():
         if not start <= t < end:
             continue
-        f = feedback.get(i)
         if f is None:
             unresolved += 1
             continue
@@ -107,20 +121,25 @@ def frames(rows, start, end, hz):
 def analyze(root):
     """Summarize a recorded presentation interval."""
     m = json.loads((root / "trial.json").read_text())
+    stats = summary(m, read_frames(root))
+    save(root / "frames.json", stats)
+    return stats
+
+
+def summary(m: dict, index: dict) -> dict:
+    """Measure the primary phase using the recorded clock and limits."""
     if "end" not in m:
         raise ValueError("capture has no end marker")
     if m["clock"] != "CLOCK_MONOTONIC":
         raise ValueError("unsupported clock")
-    with (root / "frames.jsonl").open() as f:
-        stats = frames(
-            map(json.loads, f),
-            m.get("phase_start", m["start"]),
-            m.get("phase_end", m["end"]),
-            m["hz"],
-        )
+    stats = measure(
+        index,
+        m.get("phase_start", m["start"]),
+        m.get("phase_end", m["end"]),
+        m["hz"],
+    )
     if m["incomplete"]:
         stats["reasons"].append("interrupted")
-    save(root / "frames.json", stats)
     return stats
 
 

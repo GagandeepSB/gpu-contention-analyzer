@@ -217,7 +217,11 @@ class ShareableEvidence(unittest.TestCase):
             save(trial, dict(read(trial), synthetic=False))
             manifest = root / "telemetry/manifest.json"
             save(manifest, dict(read(manifest), simulated=True))
+            derived = root / "frames.json"
+            derived.write_text("preserve")
             result = summarize(root)
+            self.assertEqual(derived.read_text(), "preserve")
+            self.assertTrue(result["has_phase_controls"])
             self.assertTrue(result["synthetic"])
             self.assertEqual(result["matched"], 40)
             save(trial, dict(read(trial), abort="private"))

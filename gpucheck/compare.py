@@ -4,7 +4,7 @@ import csv
 import json
 from statistics import median
 
-from gpucheck.frames import analyze, distribution, effect, frames
+from gpucheck.frames import distribution, effect, measure, read_frames, summary
 from gpucheck.report import Pressure, integer, samples
 from gpucheck.storage import save
 
@@ -133,7 +133,8 @@ def inspect(root, idle):
     m = read(root / "trial.json")
     if m.get("v") != 1:
         raise ValueError("unsupported trial schema")
-    f = analyze(root)
+    index = read_frames(root)
+    f = summary(m, index)
     issues = f["reasons"].copy()
     if m.get("graphics") != "no match":
         issues.append("graphics monitoring incomplete or fault detected")
@@ -182,10 +183,7 @@ def inspect(root, idle):
                     ("idle", "warmup"),
                     ("recovery", "recovery_end"),
                 ):
-                    with (root / "frames.jsonl").open() as stream:
-                        data[phase] = frames(
-                            map(json.loads, stream), m[phase], m[stop], m["hz"]
-                        )
+                    data[phase] = measure(index, m[phase], m[stop], m["hz"])
                     issues.extend(
                         f"{phase} {reason}" for reason in data[phase]["reasons"]
                     )
