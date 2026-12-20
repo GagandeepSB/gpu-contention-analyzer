@@ -11,6 +11,26 @@ from collections.abc import Iterator
 from pathlib import Path
 
 
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return record
+
+
+_RECORD_DECODER = json.JSONDecoder(object_pairs_hook=_unique_fields)
+
+
+def decode_record(data: str | bytes) -> dict:
+    """Reject ambiguous fields even inside nested evidence objects."""
+    if isinstance(data, bytes):
+        data = data.decode("utf-8")
+    record = _RECORD_DECODER.decode(data)
+    if not isinstance(record, dict):
+        raise ValueError("expected JSON object")
+    return record
+
+
 def integer(value: object) -> bool:
     """Check the trace integer range without accepting booleans."""
     return type(value) is int and 0 <= value < 2**63
@@ -44,7 +64,7 @@ def samples(
             try:
                 if not line.endswith(b"\n") and not complete:
                     break
-                row = json.loads(line)
+                row = decode_record(line)
                 if not isinstance(row, dict) or not all(
                     integer(row[k]) for k in ("seq", "v", "t_ns")
                 ):
@@ -297,10 +317,7 @@ def _read_manifest(path: Path) -> dict:
         data = stream.read(65537)
     if len(data) > 65536:
         raise ValueError("oversized manifest")
-    meta = json.loads(data)
-    if not isinstance(meta, dict):
-        raise ValueError("invalid capture manifest")
-    return meta
+    return decode_record(data)
 
 
 def _validate_manifest(m: dict, simulated: bool) -> dict:

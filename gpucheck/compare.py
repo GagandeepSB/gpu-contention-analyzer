@@ -1,7 +1,6 @@
 """Offline comparison of manually configured trials."""
 
 import csv
-import json
 import re
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -9,13 +8,13 @@ from statistics import median
 from typing import Protocol
 
 from gpucheck.frames import distribution, effect, measure, read_frames, summary
-from gpucheck.report import Pressure, integer, samples
+from gpucheck.report import Pressure, decode_record, integer, samples
 from gpucheck.storage import save
 
 
 def read(path: Path) -> dict:
     """Decode a JSON evidence file."""
-    return json.loads(path.read_text())
+    return decode_record(path.read_text())
 
 
 def telemetry(
@@ -259,7 +258,7 @@ def inspect(root: Path, idle: bool) -> dict:
         ):
             issues.append("unverified workload settings")
         with (root / "requests.jsonl").open() as log:
-            data.update(requests(map(json.loads, log), start, end, issues))
+            data.update(requests(map(decode_record, log), start, end, issues))
         if not integer(m["reserve"]):
             issues.append("unverified reserve")
     data["issues"] = list(dict.fromkeys(issues))
@@ -676,11 +675,11 @@ def timeline(root: Path, row: dict, writer: RowWriter) -> None:
     events = []
     start, end = row["start"], row["end"]
     with (root / "frames.jsonl").open() as stream:
-        for frame in map(json.loads, stream):
+        for frame in map(decode_record, stream):
             if start <= frame.get("present_ns", 0) < end:
                 events.append((frame["present_ns"], "present", frame["id"], ""))
     with (root / "requests.jsonl").open() as stream:
-        for i, x in enumerate(map(json.loads, stream)):
+        for i, x in enumerate(map(decode_record, stream)):
             for key in ("sent", "first", "end"):
                 if x["phase"] == "inference" and key in x:
                     events.append(

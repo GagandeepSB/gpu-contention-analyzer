@@ -9,6 +9,8 @@ from pathlib import Path
 from time import monotonic_ns as now
 from typing import BinaryIO
 
+from gpucheck.report import decode_record
+
 
 def rows(file: BinaryIO) -> Iterator[dict]:
     """Yield complete records and leave partial lines for the next check."""
@@ -20,9 +22,12 @@ def rows(file: BinaryIO) -> Iterator[dict]:
         if not line.endswith(b"\n"):
             file.seek(pos)
             return
-        record = json.loads(line)
-        if not isinstance(record, dict):
-            raise RuntimeError("invalid observation")
+        try:
+            record = decode_record(line)
+        except json.JSONDecodeError:
+            raise
+        except ValueError as exc:
+            raise RuntimeError("invalid observation") from exc
         yield record
 
 
@@ -68,7 +73,7 @@ def renew(root: Path, usage: Sequence[int], issued: int) -> None:
 def lead_deadline(root: Path, age_ms: int) -> int:
     """Validate the heartbeat and return its monotonic expiry."""
     try:
-        lease = json.loads(lease_path(root).read_text())
+        lease = decode_record(lease_path(root).read_text())
         issued = lease["issued"]
         if (
             lease["binding"] == binding(root)

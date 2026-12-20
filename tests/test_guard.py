@@ -31,6 +31,7 @@ class Guard(unittest.TestCase):
             ),
             ("frames", b'{"present_ns":true,"received_ns":200}\n'),
             ("frames", b"x" * 65537),
+            ("events", b'{"t_ns":100,"free_bytes":0,"free_bytes":1}\n'),
             ("events", b'{"t_ns":101,"free_bytes":1}\n'),
             ("events", b'{"t_ns":100,"free_bytes":-1}\n'),
             ("events", b'{"t_ns":100,"free_bytes":true}\n'),

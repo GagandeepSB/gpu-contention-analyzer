@@ -222,9 +222,9 @@ and capture commands need to save frame statistics. Evidence inspection
 leaves an existing frame summary untouched.
 
 On Python 3.12.16 with a historical coding trace of 54,300 rows, three
-equal time slices took 222.00 ms median CPU time with the original reader
-and 81.57 ms including index construction with the new reader (2.72×).
-After loading, the queries alone took 13.65 ms. That is 16.3× faster than
+equal time slices took 223.51 ms median CPU time with the original reader
+and 85.93 ms with duplicate-field validation and index construction (2.60×).
+After loading, the queries alone took 13.90 ms. That is 16.1× faster than
 reopening and parsing for each slice. The latter comparison applies only
 when the caller already holds the index. Neither figure measures inference
 speed. The slices exercise the parser and have no experimental meaning.

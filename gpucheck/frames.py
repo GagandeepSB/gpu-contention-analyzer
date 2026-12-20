@@ -1,10 +1,10 @@
 """Measure gaps and latency within one presentation phase."""
 
-import json
 import math
 from collections.abc import Iterable
 from pathlib import Path
 
+from gpucheck.report import decode_record
 from gpucheck.storage import save
 
 
@@ -49,7 +49,7 @@ def index_frames(rows: Iterable[dict]) -> dict:
 def read_frames(root: Path) -> dict:
     """Load one private trace without writing derived files."""
     with (root / "frames.jsonl").open() as stream:
-        return index_frames(map(json.loads, stream))
+        return index_frames(map(decode_record, stream))
 
 
 def measure(index: dict, start: int, end: int, hz: float) -> dict:
@@ -121,7 +121,7 @@ def measure(index: dict, start: int, end: int, hz: float) -> dict:
 
 def analyze(root: Path) -> dict:
     """Summarize a recorded presentation interval."""
-    m = json.loads((root / "trial.json").read_text())
+    m = decode_record((root / "trial.json").read_text())
     stats = summary(m, read_frames(root))
     save(root / "frames.json", stats)
     return stats
