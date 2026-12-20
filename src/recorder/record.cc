@@ -115,7 +115,7 @@ int Record(int argc, char **argv) try {
     m.Str("gpu_uuid", *gpu.uuid ? gpu.uuid : nullptr);
     m.Str("driver", *gpu.driver ? gpu.driver : nullptr);
     m.Str("gpu_error", fake || gpu.error.empty() ? nullptr : gpu.error.c_str());
-    m.Number("samples", fake ? seq : written);
+    m.Number("samples", written);
     m.Number("dropped", queue.Dropped());
     m.Number("skipped", skipped);
     m.Str("stop", failed            ? "write failure"
@@ -144,16 +144,20 @@ int Record(int argc, char **argv) try {
   std::ofstream events;
   events.exceptions(std::ios::badbit | std::ios::failbit);
   events.open(root / (prefix + "events.jsonl"));
+  auto write_sample = [&](const std::string &line) {
+    try {
+      events << line << std::endl;
+      ++written;
+    } catch (const std::ios_base::failure &) {
+      failed = true;
+    }
+  };
   std::jthread writer;
   if (!fake)
     writer = std::jthread([&](std::stop_token token) {
-      try {
-        while (auto line = queue.Pop(token)) {
-          events << *line << std::endl;
-          ++written;
-        }
-      } catch (...) {
-        failed = true;
+      while (auto line = queue.Pop(token)) {
+        write_sample(*line);
+        if (failed) break;
       }
     });
   int64_t deadline = 0;
@@ -242,7 +246,7 @@ int Record(int argc, char **argv) try {
     }
     bytes += line.size() + 1;
     if (fake)
-      events << line << std::endl;
+      write_sample(line);
     else
       queue.Push(std::move(line));
     ++seq;
@@ -252,11 +256,16 @@ int Record(int argc, char **argv) try {
   }
   queue.Close();
   if (writer.joinable()) writer.join();
-  if (failed) {
-    manifest(true);
-    throw std::runtime_error("event write failed");
+  try {
+    events.close();
+  } catch (const std::ios_base::failure &) {
+    failed = true;
   }
-  events.close();
+  if (failed) {
+    std::cerr << "event write failed\n";
+    manifest(true);
+    return 1;
+  }
   manifest(full || stopped || !seq || queue.Dropped());
   if (queue.Dropped()) throw std::runtime_error("queue overflow");
   if (full) throw std::runtime_error("disk limit");

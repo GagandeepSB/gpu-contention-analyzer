@@ -239,6 +239,12 @@ Review all files and licensing manually before distributing anything.
 
 ## Sample schema v1
 
+If an event write or close fails, the recorder exits with an error. When
+the manifest can still be updated, it records `write failure` and counts
+only samples flushed successfully. Otherwise the original incomplete
+manifest remains. Replay ignores a partial final line in incomplete traces.
+Restart with a new output directory to keep the evidence.
+
 Each trace line is a JSON object. The recorder writes `v=1`, `kind=sample`,
 `source` (fake or nvml), increasing `seq` from zero, and monotonic offsets
 `t_ns` and `end_ns` relative to the manifest origin. A missing `free_bytes`
