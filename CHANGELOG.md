@@ -4,6 +4,10 @@ Changes are listed by source revision. There is no published version number yet.
 
 ## Unreleased
 
+- Added a private CMake install for the recorder and reporting tools.
+- Added live incident monitoring, a compute process snapshot and recorder overhead checks.
+- Require matched GPU identities and phase coverage for trial comparisons.
+
 - Added offline plan validation and clean-archive checks.
 - Split presentation gaps at output and refresh changes.
 
