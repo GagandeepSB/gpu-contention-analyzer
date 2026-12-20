@@ -14,7 +14,7 @@ from urllib.parse import SplitResult, urlsplit
 from gpucheck.capture import capture, now
 from gpucheck.display import check_display
 from gpucheck.guard import Watchdog, lead_deadline, limits
-from gpucheck.plan import unique_object
+from gpucheck.report import decode_record
 from gpucheck.storage import save
 
 FIXTURES = {
@@ -48,7 +48,7 @@ def stream(response: http.client.HTTPResponse) -> Iterator[dict]:
             parts = []
             if data == "[DONE]":
                 return
-            yield json.loads(data)
+            yield decode_record(data)
     raise ValueError("stream limit")
 
 
@@ -265,7 +265,7 @@ def verify_model(url: SplitResult, model: str) -> None:
             raise ValueError("model discovery failed")
         raw = response.read(1048577)
         if len(raw) > 1048576 or not any(
-            x["id"] == model for x in json.loads(raw)["data"]
+            x["id"] == model for x in decode_record(raw)["data"]
         ):
             raise ValueError("requested model unavailable")
     finally:
@@ -276,7 +276,7 @@ def snapshot(a: Namespace) -> str:
     """Hash all operator-verified controls except the tested reserve."""
     if not a.settings:
         raise ValueError("live trials require an isolated settings snapshot")
-    data = json.loads(a.settings.read_text(), object_pairs_hook=unique_object)
+    data = decode_record(a.settings.read_text())
     if (
         not isinstance(data, dict)
         or data.get("isolated") is not True
@@ -351,7 +351,7 @@ def run(a: Namespace) -> None:
             m["lead_ms"] = a.lead_ms
         time.sleep(1)
         folder = a.root / "telemetry"
-        w.origin = json.loads((folder / "manifest.json").read_text())[
+        w.origin = decode_record((folder / "manifest.json").read_text())[
             "origin_ns"
         ]
         with (

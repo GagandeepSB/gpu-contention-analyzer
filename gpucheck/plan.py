@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from gpucheck.report import decode_record
+
 _FIELDS = {
     "version",
     "mode",
@@ -30,21 +32,10 @@ _DURATIONS = (
 )
 
 
-def unique_object(pairs: list[tuple[str, object]]) -> dict:
-    """Reject duplicate plan keys during JSON decoding."""
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate plan key")
-    return result
-
-
 def dry_run(path: Path) -> dict:
     """Validate and expand a plan without performing any external side effects."""
     try:
-        plan = json.loads(
-            Path(path).read_text(encoding="utf-8"),
-            object_pairs_hook=unique_object,
-        )
+        plan = decode_record(Path(path).read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("plan must be readable JSON") from exc
     if not isinstance(plan, dict) or set(plan) != _FIELDS:

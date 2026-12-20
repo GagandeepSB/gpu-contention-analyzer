@@ -43,6 +43,17 @@ class Replay(unittest.TestCase):
         run("report", self.root)
         return json.loads((self.root / "synthetic-summary.json").read_text())
 
+    def test_ambiguous_evidence(self):
+        self.trace([900])
+        trace = self.events.read_text()
+        self.events.write_text('{"free_bytes":0,' + trace[1:])
+        self.assertIn("line 1", run("report", self.root, ok=False))
+        self.events.write_text(trace)
+        (self.root / "synthetic-manifest.json").write_text(
+            '{"incomplete":false,"incomplete":true}'
+        )
+        self.assertIn("duplicate", run("report", self.root, ok=False))
+
     def test_clips(self):
         self.trace([900] * 350 + [500] * 11 + [900] * 600)
         rows = self.events.read_text().splitlines()

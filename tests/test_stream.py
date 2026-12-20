@@ -61,6 +61,12 @@ class Mock(BaseHTTPRequestHandler):
                 self.wfile.write(
                     ("data: " + data[split:] + "\r\n\r\n").encode()
                 )
+            elif mode == "array":
+                self.wfile.write(b"data: []\n\n")
+                return
+            elif mode == "duplicate":
+                self.wfile.write(b'data: {"usage":{"count":1,"count":2}}\n\n')
+                return
             elif mode == "malformed":
                 self.wfile.write(b"data: {bad json}\n\n")
                 return
@@ -123,6 +129,12 @@ class Client(unittest.TestCase):
                 self.assertEqual(r["tokens"], 7)
                 self.assertLessEqual(r["sent"], r["first"])
                 self.assertIsNone(request(url, "none", "short", 2)["tokens"])
+                for mode, reason in (
+                    ("array", "expected JSON object"),
+                    ("duplicate", "duplicate JSON field"),
+                ):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        request(url, mode, "short", 2)
                 for mode in ("broken", "error", "unfinished"):
                     self.assertRaises(
                         ValueError, request, url, mode, "short", 2
