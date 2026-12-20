@@ -65,6 +65,7 @@ class OverheadTest(unittest.TestCase):
     def test_invalid_runs(self):
         for key, value in (
             ("skipped", 1),
+            ("skipped", False),
             ("dropped", 1),
             ("incomplete", True),
             ("simulated", True),

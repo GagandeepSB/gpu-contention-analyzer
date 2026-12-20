@@ -26,6 +26,12 @@ capture before reconnecting. A completed capture can show stale readings because
 freshness measures time since sampling. Only compare monotonic timestamps
 within one boot.
 
+The final `skipped` count measures missed 100 ms sampling deadlines. A
+missed deadline can occur without a sequence break or a gap over 300 ms.
+Dropped samples instead indicate queue loss. Watch and replay show
+`skipped` as null until completion or when an older trace omits the
+counter. The recorder writes the final count at shutdown.
+
 The viewer keeps eight recent incidents. Free GPU memory below 512 MiB
 for one second triggers a warning. Recovery requires two seconds above
 768 MiB. Sequence gaps and pauses over 300 ms interrupt sustained readings.

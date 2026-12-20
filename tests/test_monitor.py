@@ -222,7 +222,9 @@ class MonitorTest(unittest.TestCase):
                             free_bytes=0 if seq % 32 < 11 else 1024**3,
                         )
                         print(json.dumps(row), file=stream)
-                meta.update(samples=320, incomplete=False, stop="duration")
+                meta.update(
+                    samples=320, incomplete=False, stop="duration", skipped=1
+                )
                 manifest.write_text(json.dumps(meta))
 
             with (
@@ -240,6 +242,10 @@ class MonitorTest(unittest.TestCase):
                 report(root)
             summary = json.loads((root / "synthetic-summary.json").read_text())
             self.assertEqual(final["incidents"], summary["incidents"][-8:])
+            self.assertIsNone(initial["skipped"])
+            self.assertEqual(final["skipped"], 1)
+            self.assertEqual(summary["skipped"], 1)
+            self.assertEqual(summary["gaps"], 0)
             self.assertEqual(final["seq"], 319)
             self.assertEqual(len(final["incidents"]), 8)
             self.assertEqual(final["incidents"][-1]["end_ns"], 31_900_000_000)
