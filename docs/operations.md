@@ -52,3 +52,60 @@ prefix="$HOME/.local/opt/gpucheck-dev"
 rm "$prefix/bin/gpucheck" "$prefix/bin/gpucheck-report.py"
 rmdir "$prefix/bin" "$prefix"
 ```
+
+## Optional continuous recording
+
+Install the native build at the private prefix above first. The example
+user unit records one hour at a time. It reserves the runtime directory
+`gpucheck-recorder-v1` exclusively. Check that it is unused before starting.
+Stopping or rotating the unit removes that directory and all its contents.
+Copy a trace elsewhere before rotation if you need to retain it.
+A failed recorder stays stopped. Inspect the user journal for errors.
+
+```sh
+unit="$HOME/.config/systemd/user/gpucheck.service"
+mkdir -p "$(dirname "$unit")"
+install -m 644 packaging/gpucheck.service "$unit"
+systemctl --user daemon-reload
+systemctl --user start gpucheck.service
+"$HOME/.local/opt/gpucheck-dev/bin/gpucheck" watch "$XDG_RUNTIME_DIR/gpucheck-recorder-v1/session"
+```
+
+Reattach after each rotation. To opt into startup at login, run
+`systemctl --user enable gpucheck.service`. To stop and remove the unit
+before uninstalling the binary, run
+
+```sh
+systemctl --user disable --now gpucheck.service
+rm "$HOME/.config/systemd/user/gpucheck.service"
+systemctl --user daemon-reload
+```
+
+## Recommendation safety
+
+A warning suggests testing lower concurrency only in a workload you own.
+Record the original setting, verify the warning is current, and obtain the
+operator's approval before a separate trial. Restore the original value
+afterward, including on interruption. Verify restoration before continuing.
+The analyzer has no application control adapter. It cannot apply or undo
+changes. Treat an unverified improvement as inconclusive.
+
+## Measured scope
+
+On one RTX 5060 with driver 620.85.02 and Hyprland at 164.956 Hz, a
+60-second idle run recorded 600 samples with zero skipped or dropped,
+a 100.000 ms median interval (rounded) and 195,790 event bytes. The probe
+reported 9,898 intervals, median 6.062 ms, p95 6.100 ms and p99 6.156 ms,
+with no discarded frames. Reproduce on a matching visible display with
+
+```sh
+python3 lab.py idle runs/reference-new --build build-native --seconds 60 --hz 164.956
+```
+
+Two earlier 60-second probe-only and monitored pairs showed p99 increases
+of 0.356% and 0.113%. Recorder CPU time was 0.1300–0.1335 seconds per minute
+and peak RSS was 31,812–32,032 KiB. Investigate repeatable increases above
+0.2 CPU seconds per minute, 40 MiB RSS or 256 KiB of events per minute
+on this setup at 10 Hz. These provisional budgets include headroom above
+the observed values. Two pairs cannot establish a general overhead bound.
+The measurements cover the probe window without project inference.
