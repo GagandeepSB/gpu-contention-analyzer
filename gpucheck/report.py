@@ -167,13 +167,10 @@ def report(root):
     fake = (root / "synthetic-events.jsonl").exists()
     prefix = "synthetic-" if fake else ""
     manifest = root / (prefix + "manifest.json")
-    meta = json.loads(manifest.read_text()) if manifest.exists() else {}
-    complete = (
-        meta.get("incomplete") is False
-        and meta.get("simulated") is fake
-        and meta.get("v") == 1
-        and meta.get("clock") == "CLOCK_MONOTONIC"
-    )
+    meta = _read_manifest(manifest) if manifest.exists() else {}
+    complete = meta.get("incomplete") is False
+    if complete:
+        _validate_manifest(meta, fake)
     dropped = meta.get("dropped", 0)
     if not integer(dropped):
         raise ValueError("invalid drop count")
@@ -281,24 +278,29 @@ def report(root):
     print(text, end="")
 
 
-def _manifest(path: Path, simulated: bool) -> dict:
+def _read_manifest(path: Path) -> dict:
     with path.open("rb") as stream:
         data = stream.read(65537)
     if len(data) > 65536:
         raise ValueError("oversized manifest")
-    m = json.loads(data)
+    meta = json.loads(data)
+    if not isinstance(meta, dict):
+        raise ValueError("invalid capture manifest")
+    return meta
+
+
+def _validate_manifest(m: dict, simulated: bool) -> dict:
     if (
-        not isinstance(m, dict)
-        or not all(
+        not all(
             integer(m.get(k))
             for k in ("v", "origin_ns", "threshold_mib", "samples", "dropped")
         )
         or m["v"] != 1
-        or m["clock"] != "CLOCK_MONOTONIC"
+        or m.get("clock") != "CLOCK_MONOTONIC"
         or not 0 < m["threshold_mib"] < 768
-        or m["simulated"] is not simulated
-        or type(m["incomplete"]) is not bool
-        or not isinstance(m["stop"], str)
+        or m.get("simulated") is not simulated
+        or type(m.get("incomplete")) is not bool
+        or not isinstance(m.get("stop"), str)
         or (
             not m["incomplete"]
             and (m["stop"] != "duration" or m["dropped"] or not m["samples"])
@@ -313,7 +315,7 @@ def monitor(root: Path) -> None:
     prefix = "synthetic-" if (root / "synthetic-manifest.json").exists() else ""
     manifest = root / (prefix + "manifest.json")
     path = root / (prefix + "events.jsonl")
-    meta = _manifest(manifest, bool(prefix))
+    meta = _validate_manifest(_read_manifest(manifest), bool(prefix))
     threshold = meta["threshold_mib"]
     origin = meta["origin_ns"]
     pressure = Pressure(threshold * 1048576)
@@ -339,7 +341,7 @@ def monitor(root: Path) -> None:
             pressure.update(t, row["free_bytes"])
             latest = row
             continue
-        state = _manifest(manifest, bool(prefix))
+        state = _validate_manifest(_read_manifest(manifest), bool(prefix))
         if state["origin_ns"] != origin or state["threshold_mib"] != threshold:
             raise ValueError("capture changed; reconnect")
         done = not state["incomplete"]
@@ -358,6 +360,9 @@ def monitor(root: Path) -> None:
             if prefix or not latest
             else time.monotonic_ns() - origin - latest["t_ns"]
         )
+        host_age = None
+        if host:
+            host_age = latest["t_ns"] - host["t_ns"] + (age or 0)
         free = latest["free_bytes"] if latest else None
         active = bool(
             pressure.incidents and pressure.incidents[-1]["end_ns"] is None
@@ -382,7 +387,7 @@ def monitor(root: Path) -> None:
                     gaps=gaps,
                     status=status,
                     available_bytes=host.get("available_bytes")
-                    if host and latest["t_ns"] - host["t_ns"] <= 1_500_000_000
+                    if host_age is not None and 0 <= host_age <= 1_500_000_000
                     else None,
                     threshold_mib=threshold,
                     incidents=list(pressure.incidents),
