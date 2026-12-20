@@ -5,6 +5,8 @@
 Record Linux GPU and host memory readings around a stutter. Replay the trace
 offline to find sustained low GPU memory. An incident does not establish cause.
 
+[Install, monitor a capture and remove the tools](docs/operations.md)
+
 ## Try synthetic data
 
 Use CMake 3.20+, Make, a C++20 compiler, pkg-config, json-c 0.15+ development
@@ -28,7 +30,7 @@ because the binary invokes the reporting script from the checkout.
 
 ## Observe a GPU
 
-The default is device zero. On a multi-GPU desktop set `GPUCHECK_GPU_UUID` to the desired UUID from `nvidia-smi -L` before running doctor, recording or starting the lab. An invalid selection never falls back to another device. Lab comparisons check a digest of the boot ID and device selection. Keep the same selection across the block.
+A single visible device is selected automatically. Multiple devices require explicit selection. On a multi-GPU desktop set `GPUCHECK_GPU_UUID` to the desired UUID from `nvidia-smi -L` before running doctor, recording or starting the lab. An invalid selection never falls back to another device. Lab comparisons check a digest of the boot ID and device selection. Keep the same selection across the block.
 
 ```sh
 build/gpucheck record --backend nvml --duration 30 --out runs/desktop

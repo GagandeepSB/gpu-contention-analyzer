@@ -1,5 +1,6 @@
 #include <unistd.h>
 
+#include <filesystem>
 #include <iostream>
 #include <string_view>
 
@@ -28,8 +29,23 @@ void Doctor() {
 int main(int argc, char **argv) {
   if (argc > 1 && std::string_view(argv[1]) == "record")
     return gpucheck::Record(argc, argv);
-  if (argc == 3 && std::string_view(argv[1]) == "report") {
-    execl(PYTHON, PYTHON, "-I", REPORT, argv[2], nullptr);
+  const std::string_view command = argc > 1 ? argv[1] : "";
+  if (argc == 2 && command == "--version") {
+    std::cout << "gpucheck 0.1.0-dev (trace v1)\n";
+    return 0;
+  }
+  if ((argc == 3 && (command == "report" || command == "watch")) ||
+      (argc == 2 && command == "processes")) {
+    auto script = std::filesystem::canonical("/proc/self/exe").parent_path() /
+                  "gpucheck-report.py";
+    if (command == "processes") {
+      execl(PYTHON, PYTHON, "-I", script.c_str(), "--compute-snapshot", "local",
+            nullptr);
+    } else if (command == "watch") {
+      execl(PYTHON, PYTHON, "-I", script.c_str(), "watch", argv[2], nullptr);
+    } else {
+      execl(PYTHON, PYTHON, "-I", script.c_str(), argv[2], nullptr);
+    }
     perror("report");
     return 1;
   }
@@ -37,7 +53,8 @@ int main(int argc, char **argv) {
     Doctor();
     return 0;
   }
-  std::cerr << "Usage: gpucheck doctor | record --backend fake|nvml --duration "
-               "SECONDS --out DIR | report DIR\n";
-  return 2;
+  std::cerr
+      << "Usage: gpucheck doctor | record --backend fake|nvml --duration "
+         "SECONDS --out DIR | report DIR | processes | watch DIR | --version\n";
+  return argc == 2 && command == "--help" ? 0 : 2;
 }
