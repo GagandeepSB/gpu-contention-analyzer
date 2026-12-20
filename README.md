@@ -102,6 +102,7 @@ It does not identify other workloads or certify an idle baseline.
 ### SYNTHETIC recording (complete)
 
 40 samples, 0 dropped, 0 missing GPU memory readings, 0 sequence or time gaps (>300 ms).
+Skipped sampling deadlines = 0.
 Minimum free GPU memory was 500.0 MiB.
 Minimum available host memory was unavailable.
 Incident count below 512 MiB for at least one second = 1.

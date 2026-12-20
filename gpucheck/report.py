@@ -262,6 +262,7 @@ def report(root: Path) -> None:
         incidents=pressure.incidents,
         clips=clips.windows,
         dropped=dropped,
+        skipped=meta.get("skipped") if complete else None,
         gaps=pressure.gaps,
         min_available_bytes=host_min,
         missing_power=None if fake else missing_power,
@@ -282,6 +283,7 @@ def report(root: Path) -> None:
         f"# {label} recording ({status})",
         "",
         f"{count} samples, {dropped} dropped, {missing} missing GPU memory readings, {pressure.gaps} sequence or time gaps (>300 ms).",
+        f"Skipped sampling deadlines = {summary['skipped'] if summary['skipped'] is not None else 'unknown'}.",
         f"Minimum free GPU memory was {mib(minimum)}.",
         f"Minimum available host memory was {mib(host_min)}.",
         f"Incident count below {threshold} MiB for at least one second = {len(pressure.incidents)}.",
@@ -317,7 +319,10 @@ def _read_manifest(path: Path) -> dict:
         data = stream.read(65537)
     if len(data) > 65536:
         raise ValueError("oversized manifest")
-    return decode_record(data)
+    meta = decode_record(data)
+    if "skipped" in meta and not integer(meta["skipped"]):
+        raise ValueError("invalid skipped count")
+    return meta
 
 
 def _validate_manifest(m: dict, simulated: bool | None) -> dict:
@@ -345,7 +350,7 @@ def _validate_manifest(m: dict, simulated: bool | None) -> dict:
 def trial_manifest(path: Path, *, active: bool = False) -> dict:
     """Validate the telemetry schema and require a running recorder for dispatch."""
     meta = _validate_manifest(_read_manifest(path), None)
-    if not integer(meta.get("skipped")):
+    if "skipped" not in meta:
         raise ValueError("invalid skipped count")
     if active and (
         meta["simulated"]
@@ -437,6 +442,7 @@ def monitor(root: Path) -> None:
                     age_ns=age,
                     free_bytes=free,
                     gaps=pressure.gaps,
+                    skipped=state.get("skipped") if done else None,
                     status=status,
                     available_bytes=host.get("available_bytes")
                     if host_age is not None and 0 <= host_age <= 1_500_000_000
