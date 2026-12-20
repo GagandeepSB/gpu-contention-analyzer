@@ -109,3 +109,37 @@ and peak RSS was 31,812–32,032 KiB. Investigate repeatable increases above
 on this setup at 10 Hz. These provisional budgets include headroom above
 the observed values. Two pairs cannot establish a general overhead bound.
 The measurements cover the probe window without project inference.
+
+## Measuring host counter parsing
+
+Use the same two snapshots for both builds. The benchmark rewinds the inputs
+5,000 times and reports process CPU time per parse. Compare checksums before
+comparing timings. Keep snapshots private.
+
+```sh
+snapshots=$(mktemp -d)
+cat /proc/meminfo > "$snapshots/meminfo"
+cat /proc/vmstat > "$snapshots/vmstat"
+cmake -S . -B build-speed -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build-speed --target host_benchmark
+build-speed/host_benchmark "$snapshots/meminfo" "$snapshots/vmstat"
+```
+
+On the RTX 5060 host above, GCC 16.2 at -O3 compiled this benchmark
+against the original header from 13b55ee (A) and the early-exit parser
+(B). Four runs each in ABBA BAAB order gave median CPU times of 13.29
+and 3.66 microseconds per iteration including stream reset and parsing.
+Checksums matched. The snapshots contained
+each counter once. Parsing stops at the first valid memory reading and
+once both swap counters are available.
+This saves about 10 microseconds once per second and excludes procfs I/O.
+
+For the full recorder, run each Release binary in that same order with
+`record --backend nvml --duration 10 --out NEW_DIR` and a fresh directory
+each time. Measure child user plus system CPU time with wait4. Across
+eight runs, all 800 GPU samples and 80 host readings were present with
+no skips or drops. Median process CPU time was 34.20 ms (A) and 33.12 ms
+(B) per run, including startup. Median peak RSS was 31,902 and 31,850 KiB.
+One B run had a 2.985 ms p99 sample duration (end minus start), above
+the worst A run at 0.561 ms. The short runs varied too much to conclude
+that overall CPU time or tail latency improved. No inference ran.
