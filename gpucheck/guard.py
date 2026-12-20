@@ -4,11 +4,13 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from time import monotonic_ns as now
+from typing import BinaryIO
 
 
-def rows(file):
+def rows(file: BinaryIO) -> Iterator[dict]:
     """Yield complete records and leave partial lines for the next check."""
     while True:
         pos = file.tell()
@@ -24,7 +26,7 @@ def rows(file):
         yield record
 
 
-def limits():
+def limits() -> tuple[int, int, int, int]:
     """Require explicit operator thresholds before starting load."""
     keys = ("MIN_FREE_MIB", "PRESSURE_MS", "HEARTBEAT_MS", "SILENCE_MS")
     values = tuple(int(os.getenv("GPUCHECK_" + k, "0")) for k in keys)
@@ -35,12 +37,12 @@ def limits():
     return values
 
 
-def lease_path(root):
+def lease_path(root: Path) -> Path:
     """Locate the heartbeat alongside the trial directory."""
     return root.with_name("." + root.name + ".lease")
 
 
-def binding(root):
+def binding(root: Path) -> str:
     """Bind a heartbeat to this boot and trial path."""
     return hashlib.sha256(
         Path("/proc/sys/kernel/random/boot_id").read_bytes()
@@ -48,7 +50,7 @@ def binding(root):
     ).hexdigest()
 
 
-def renew(root, usage, issued):
+def renew(root: Path, usage: Sequence[int], issued: int) -> None:
     """One heartbeat per lead action. Never renew from a timer."""
     path = lease_path(root)
     if len(usage) != 2 or any(
@@ -63,7 +65,7 @@ def renew(root, usage, issued):
     os.replace(stream.name, path)
 
 
-def lead_deadline(root, age_ms):
+def lead_deadline(root: Path, age_ms: int) -> int:
     """Validate the heartbeat and return its monotonic expiry."""
     try:
         lease = json.loads(lease_path(root).read_text())
@@ -84,8 +86,10 @@ class Watchdog:
     """Track the most recent complete observations before allowing dispatch."""
 
     def __init__(
-        self, check_graphics=lambda: None, policy=(512, 1000, 300, 500)
-    ):
+        self,
+        check_graphics: Callable[[], None] = lambda: None,
+        policy: tuple[int, int, int, int] = (512, 1000, 300, 500),
+    ) -> None:
         self.minimum, self.pressure, self.heartbeat, self.silence = policy
         self.check_graphics = check_graphics
         self.lead = None
@@ -93,7 +97,7 @@ class Watchdog:
         self.last_received = 0
         self.last_frame = self.last_sample = self.low = None
 
-    def check(self):
+    def check(self) -> None:
         """Read pending evidence and raise if a safety limit was crossed."""
         self.check_graphics()
         self.expires = lead_deadline(*self.lead) if self.lead else 2**63 - 1

@@ -3,13 +3,14 @@
 import select
 import subprocess
 import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 FAULT = r"NVRM: Xid|GPU has fallen off the bus|GPU HANG|amdgpu.*GPU reset|drm.*\*ERROR\*"
 
 
 @contextmanager
-def graphics(meta):
+def graphics(meta: dict) -> Iterator[Callable[[], None]]:
     """Monitor kernel graphics faults during capture."""
     meta["graphics"] = "unavailable"
     args = [
@@ -34,7 +35,7 @@ def graphics(meta):
         yield lambda: None
         return
 
-    def check():
+    def check() -> None:
         if select.select([process.stdout], [], [], 0)[0]:
             if process.stdout.read(1):
                 meta["graphics"] = "fault"

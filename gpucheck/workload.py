@@ -6,7 +6,10 @@ import json
 import multiprocessing
 import os
 import time
-from urllib.parse import urlsplit
+from argparse import Namespace
+from collections.abc import Iterator
+from multiprocessing.connection import Connection
+from urllib.parse import SplitResult, urlsplit
 
 from gpucheck.capture import capture, now
 from gpucheck.display import check_display
@@ -30,7 +33,7 @@ FIXTURES = {
 TOKEN_LIMIT = {"short": 32, "coding": 64}
 
 
-def stream(response):
+def stream(response: http.client.HTTPResponse) -> Iterator[dict]:
     """Read bounded server-sent events from a streaming response."""
     parts = []
     for _ in range(4096):
@@ -49,7 +52,7 @@ def stream(response):
     raise ValueError("stream limit")
 
 
-def endpoint(base):
+def endpoint(base: str) -> SplitResult:
     """Validate a loopback inference URL."""
     url = urlsplit(base)
     if (
@@ -67,19 +70,25 @@ def endpoint(base):
 class DispatchConnection(http.client.HTTPConnection):
     """Recheck the lease for each write, including the request body."""
 
-    def __init__(self, *args, lease, **kwargs):
+    def __init__(self, *args, lease: int | None, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.lease = lease
         self.auto_open = False
 
-    def send(self, data):
+    def send(self, data: object) -> None:
         """Check dispatch authorization immediately before writing."""
         if now() >= self.lease:
             raise RuntimeError("expired lease")
         super().send(data)
 
 
-def request(base, model, fixture, timeout, lease=None):
+def request(
+    base: str,
+    model: str,
+    fixture: str,
+    timeout: float,
+    lease: int | None = None,
+) -> dict:
     """Measure one streaming fixture response."""
     url = endpoint(base)
     host = "::1" if url.hostname == "::1" else "127.0.0.1"
@@ -166,7 +175,7 @@ def request(base, model, fixture, timeout, lease=None):
         client.close()
 
 
-def worker(pipe, model, fixture):
+def worker(pipe: Connection, model: str, fixture: str) -> None:
     """Wait for dispatch authorization before running a fixture."""
     try:
         pipe.send("ready")
@@ -180,7 +189,7 @@ def worker(pipe, model, fixture):
         pipe.send(dict(error=type(exc).__name__, end=now()))
 
 
-def supervised(w, a, deadline):
+def supervised(w: Watchdog, a: Namespace, deadline: int) -> dict:
     """Monitor one worker and reap it on every exit path."""
     try:
         w.check()
@@ -229,7 +238,7 @@ def supervised(w, a, deadline):
     return dict(launched=launched, **result)
 
 
-def observe(watchdog, until):
+def observe(watchdog: Watchdog, until: int) -> None:
     """Maintain watchdog checks through a passive phase."""
     while True:
         watchdog.check()
@@ -239,7 +248,7 @@ def observe(watchdog, until):
         time.sleep(min(0.05, remaining / 1e9))
 
 
-def verify_model(url, model):
+def verify_model(url: SplitResult, model: str) -> None:
     """Confirm the requested model appears in the local inventory."""
     client = http.client.HTTPConnection(
         "::1" if url.hostname == "::1" else "127.0.0.1",
@@ -263,7 +272,7 @@ def verify_model(url, model):
         client.close()
 
 
-def snapshot(a):
+def snapshot(a: Namespace) -> str:
     """Hash all operator-verified controls except the tested reserve."""
     if not a.settings:
         raise ValueError("live trials require an isolated settings snapshot")
@@ -300,7 +309,7 @@ def snapshot(a):
     ).hexdigest()
 
 
-def run(a):
+def run(a: Namespace) -> None:
     """Execute a guarded inference trial with idle and recovery phases."""
     policy = limits()
     if a.seconds < 120:

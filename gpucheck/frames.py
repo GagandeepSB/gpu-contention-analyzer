@@ -2,12 +2,13 @@
 
 import json
 import math
+from collections.abc import Iterable
 from pathlib import Path
 
 from gpucheck.storage import save
 
 
-def distribution(values):
+def distribution(values: Iterable[float]) -> dict:
     """Summarize sample count and median and tail percentiles."""
     ordered = sorted(values)
     n = len(ordered)
@@ -20,12 +21,12 @@ def distribution(values):
     }
 
 
-def frames(rows, start, end, hz):
+def frames(rows: Iterable[dict], start: int, end: int, hz: float) -> dict:
     """Match commits to feedback and measure continuous presentation gaps."""
     return measure(index_frames(rows), start, end, hz)
 
 
-def index_frames(rows) -> dict:
+def index_frames(rows: Iterable[dict]) -> dict:
     """Validate once and pair feedback by ID, independent of arrival order."""
     commits = {}
     feedback = {}
@@ -118,7 +119,7 @@ def measure(index: dict, start: int, end: int, hz: float) -> dict:
     )
 
 
-def analyze(root):
+def analyze(root: Path) -> dict:
     """Summarize a recorded presentation interval."""
     m = json.loads((root / "trial.json").read_text())
     stats = summary(m, read_frames(root))
@@ -143,7 +144,7 @@ def summary(m: dict, index: dict) -> dict:
     return stats
 
 
-def effect(a, b):
+def effect(a: dict, b: dict) -> str:
     """Compare presentation metrics against a reference."""
     if a["reasons"] or b["reasons"]:
         return "insufficient evidence"
