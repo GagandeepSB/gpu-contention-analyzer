@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from gpucheck.report import monitor
+from gpucheck.report import monitor, report
 
 
 class MonitorTest(unittest.TestCase):
@@ -42,6 +42,7 @@ class MonitorTest(unittest.TestCase):
                             kind="sample",
                             free_bytes=None,
                             error="lost",
+                            available_bytes=123,
                         )
                     )
                     + "\n"
@@ -60,11 +61,15 @@ class MonitorTest(unittest.TestCase):
                 self.assertEqual(
                     json.loads(out.getvalue())["status"], "unknown"
                 )
+            with self.assertRaisesRegex(ValueError, "invalid capture manifest"):
+                report(root)
             meta["samples"] = 1
             manifest.write_text(json.dumps(meta))
             with patch("sys.stdout", new_callable=io.StringIO) as out:
                 monitor(root)
-                self.assertEqual(json.loads(out.getvalue())["status"], "stale")
+                snapshot = json.loads(out.getvalue())
+                self.assertEqual(snapshot["status"], "stale")
+                self.assertIsNone(snapshot["available_bytes"])
 
     def test_snapshot_redacts_and_preserves_unknown(self):
         from gpucheck.report import processes
@@ -131,6 +136,10 @@ class MonitorTest(unittest.TestCase):
             )
             self.assertFalse(initial["complete"])
             self.assertEqual(final, replay)
+            with patch("sys.stdout", new_callable=io.StringIO):
+                report(root)
+            summary = json.loads((root / "synthetic-summary.json").read_text())
+            self.assertEqual(final["incidents"], summary["incidents"][-8:])
             self.assertEqual(final["seq"], 319)
             self.assertEqual(len(final["incidents"]), 8)
             self.assertEqual(final["incidents"][-1]["end_ns"], 31_900_000_000)
