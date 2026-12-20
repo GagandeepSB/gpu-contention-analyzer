@@ -20,7 +20,9 @@ tool="$HOME/.local/opt/gpucheck-dev/bin/gpucheck"
 Watch emits JSON about four times per second and exits on verified completion.
 Ctrl-C stops the viewer independently. If the recorder crashes, stop the
 viewer manually and keep the incomplete manifest with the trace. Reattaching
-reads from the start. A completed capture can show stale readings because
+reads from the start. If the event file is replaced, shrinks below the read
+position or the manifest GPU UUID changes, watch stops. Verify the new
+capture before reconnecting. A completed capture can show stale readings because
 freshness measures time since sampling. Only compare monotonic timestamps
 within one boot.
 
