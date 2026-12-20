@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 from statistics import median
 
 from gpucheck.frames import distribution, effect, measure, read_frames, summary
@@ -14,7 +15,7 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def telemetry(root, start, end, issues):
+def telemetry(root, start, end, issues, coverage):
     """Check recorder integrity and summarize the requested interval."""
     folder = root / "telemetry"
     m = read(folder / "manifest.json")
@@ -29,6 +30,18 @@ def telemetry(root, start, end, issues):
         or m["threshold_mib"] != 512
     ):
         issues.append("invalid or lost telemetry")
+    device = m.get("gpu_uuid")
+    if not isinstance(device, str) or not re.fullmatch(
+        r"GPU-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+        device,
+        re.ASCII | re.IGNORECASE,
+    ):
+        issues.append("unverified GPU identity")
+        device = None
+    else:
+        device = device.lower()
+    observed, until = coverage
+    gap = False
     pressure = Pressure(512 * 1048576)
     last = start
     free = []
@@ -36,19 +49,26 @@ def telemetry(root, start, end, issues):
     for x in samples(folder / "events.jsonl", True):
         count += 1
         t = m["origin_ns"] + x["t_ns"]
+        if observed <= t < until:
+            if t - observed > 300000000 or x["free_bytes"] is None:
+                gap = True
+            observed = t
         if start <= t < end:
             if t - last > 300000000 or x["free_bytes"] is None:
-                issues.append("telemetry gap")
+                gap = True
             last = t
             pressure.update(t, x["free_bytes"])
             if x["free_bytes"] is not None:
                 free.append(x["free_bytes"])
+    if gap or until - observed > 300000000:
+        issues.append("telemetry gap")
     if count != m["samples"] or end - last > 300000000 or not free:
         issues.append("incomplete coverage")
     duration = sum(
         (i["end_ns"] or end) - i["start_ns"] for i in pressure.incidents
     )
     return dict(
+        _device=device,
         simulated=m["simulated"] is not False,
         gpu=m["gpu_model"],
         driver=m["driver"],
@@ -154,7 +174,12 @@ def inspect(root, idle):
             or end > m["end"]
         ):
             issues.append("incomplete phase")
-    gpu = telemetry(root, start, end, issues)
+    coverage = (
+        (start, end)
+        if idle
+        else (m.get("idle", start), m.get("recovery_end", end))
+    )
+    gpu = telemetry(root, start, end, issues, coverage)
     scene = [m["hz"], m["profile"], gpu["gpu"], gpu["driver"], m.get("session")]
     if not all(scene) or "unknown" in scene or not 0 < m["hz"] < 10000:
         issues.append("unknown environment")
@@ -464,6 +489,7 @@ def verdict(d):
 def compare(roots, out, tolerance=None):
     """Write comparison evidence in capture order."""
     rows = []
+    reference = None
     for i, root in enumerate(roots):
         try:
             r = inspect(root, i < 2)
@@ -475,6 +501,11 @@ def compare(roots, out, tolerance=None):
             AttributeError,
         ) as exc:
             r = dict(name=root.name, issues=["invalid capture " + str(exc)])
+        device = r.pop("_device", None)
+        if reference is None:
+            reference = device
+        elif device and device != reference:
+            r["issues"].append("different GPU device")
         r["status"] = terminal(root)
         if r["status"] == "complete" and "start" not in r:
             r["status"] = "invalid"

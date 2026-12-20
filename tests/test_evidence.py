@@ -91,6 +91,7 @@ def create(root, offset, reserve):
             origin_ns=start,
             samples=duration * 10,
             gpu_model="mock",
+            gpu_uuid="GPU-00000000-0000-0000-0000-000000000001",
             driver="mock",
         ),
     )
@@ -139,6 +140,50 @@ def demo(base):
 
 
 class Evidence(unittest.TestCase):
+    def test_device_and_phase_coverage(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            base = Path(folder)
+            demo(base / "runs")
+            roots = sorted((base / "runs").iterdir())
+            path = roots[0] / "telemetry/manifest.json"
+            save(path, dict(read(path), gpu_uuid=None))
+            compare(roots, base / "missing", (0.1, 0.1))
+            missing = read(base / "missing/summary.json")
+            self.assertIn(
+                "unverified GPU identity", missing["rows"][0]["issues"]
+            )
+            self.assertIn("insufficient evidence", missing["result"])
+            path = roots[8] / "telemetry/manifest.json"
+            save(path, dict(read(path), origin_ns=read(path)["origin_ns"] + NS))
+            for i, device in [
+                (2, "GPU-00000000-0000-0000-0000-000000000002"),
+                (3, None),
+                (4, "unknown"),
+            ]:
+                path = roots[i] / "telemetry/manifest.json"
+                save(path, dict(read(path), gpu_uuid=device))
+            for i, index in [(5, 0), (6, 700), (7, -1)]:
+                path = roots[i] / "telemetry/events.jsonl"
+                lines = path.read_text().splitlines()
+                lines[index] = json.dumps(
+                    dict(
+                        json.loads(lines[index]), free_bytes=None, error="lost"
+                    )
+                )
+                path.write_text("\n".join(lines) + "\n")
+            compare(roots, base / "report")
+            report = base / "report/summary.json"
+            rows = read(report)["rows"]
+            self.assertIn("different GPU device", rows[2]["issues"])
+            for row in rows[3:5]:
+                self.assertIn("unverified GPU identity", row["issues"])
+            for row in rows[5:9]:
+                self.assertIn("telemetry gap", row["issues"])
+            self.assertNotIn("GPU-0000", report.read_text())
+
     def test_block(self):
         with (
             tempfile.TemporaryDirectory() as folder,

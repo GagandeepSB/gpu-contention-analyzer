@@ -220,6 +220,7 @@ the server yourself. The file records an operator assertion.
 
 Run `python3 lab.py evidence runs/a1` to print numeric observations without
 local names, prompts or settings. A complete capture can still fail qualification.
+Qualification requires the same GPU UUID across references and trials, plus continuous telemetry through idle, warmup, inference and recovery. Comparison reports omit the UUID.
 See [measured results and eligibility](docs/operations.md#inference-evidence).
 
 ## Check a plan offline
