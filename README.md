@@ -54,7 +54,7 @@ These defaults are illustrative. They do not guarantee desktop responsiveness.
 
 ## Mark a stutter
 
-Send `kill -USR1 "$recorder_pid"` to your own running `gpucheck record` process after its manifest appears. The next sample carries a marker. Multiple signals between samples count as one. Run `gpucheck report` after recording. Each entry in `summary.json` under `clips` identifies an inclusive range of sample sequence numbers in the original trace. Manual markers and pressure alerts include up to 30 seconds or 16 MiB of history and 10 seconds afterward. Overlapping windows merge. Check `post_complete` for a recording that ended early.
+Send `kill -USR1 "$recorder_pid"` to your own running `gpucheck record` process after its manifest appears. The next sample carries a marker. Multiple signals between samples count as one. Run `gpucheck report` after recording. Each entry in `summary.json` under `clips` identifies an inclusive range of sample sequence numbers in the original trace. Manual markers and pressure alerts include up to 30 seconds or 16 MiB of history and through the first continuous sample at or beyond 10 seconds afterward. A sequence jump or delay over 300 ms breaks continuity. A sample with both counts as one gap. Both readers start at the beginning of the file, so missing initial samples count as one gap. Overlapping windows merge. Check `post_complete` for a recording that ended early.
 
 ## Trace files
 
@@ -101,7 +101,7 @@ It does not identify other workloads or certify an idle baseline.
 
 ### SYNTHETIC recording (complete)
 
-40 samples, 0 missing GPU memory readings, 0 gaps over 300 ms.
+40 samples, 0 dropped, 0 missing GPU memory readings, 0 sequence or time gaps (>300 ms).
 Minimum free GPU memory was 500.0 MiB.
 Minimum available host memory was unavailable.
 Incident count below 512 MiB for at least one second = 1.

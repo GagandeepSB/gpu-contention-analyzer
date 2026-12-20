@@ -88,6 +88,44 @@ class MonitorTest(unittest.TestCase):
                 [None, 44],
             )
 
+    def test_lost_prefix_and_combined_gap_match_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            meta = dict(
+                v=1,
+                clock="CLOCK_MONOTONIC",
+                origin_ns=1,
+                simulated=True,
+                samples=2,
+                incomplete=True,
+                dropped=2,
+                threshold_mib=512,
+                stop="overflow",
+            )
+            (root / "synthetic-manifest.json").write_text(json.dumps(meta))
+            with (root / "synthetic-events.jsonl").open("w") as trace:
+                for seq, t in [(1, 100_000_000), (3, 1_200_000_000)]:
+                    row = dict(
+                        v=1,
+                        seq=seq,
+                        t_ns=t,
+                        end_ns=t,
+                        kind="sample",
+                        source="fake",
+                        error=None,
+                        free_bytes=0,
+                    )
+                    print(json.dumps(row), file=trace)
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                with self.assertRaisesRegex(ValueError, "incomplete capture"):
+                    monitor(root)
+                snapshot = json.loads(out.getvalue())
+                report(root)
+            summary = json.loads((root / "synthetic-summary.json").read_text())
+            for result in (snapshot, summary):
+                self.assertEqual(result["gaps"], 2)
+                self.assertEqual(result["incidents"], [])
+
     def test_slow_reader_catches_up_and_reconnects_with_bounded_history(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

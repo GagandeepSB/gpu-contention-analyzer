@@ -91,6 +91,20 @@ class Pressure:
         self.since = None
         self.last = None
 
+        self.sequence = -1
+        self.gaps = 0
+
+    def observe(self, row):
+        """Count a discontinuity once even if both clocks and sequence jump."""
+        t = row["t_ns"]
+        if row["seq"] != self.sequence + 1 or (
+            self.last is not None and t - self.last > 300_000_000
+        ):
+            self.gaps += 1
+            self.since = None
+        self.sequence = row["seq"]
+        self.update(t, row["free_bytes"])
+
     def update(self, t, free):
         """Advance pressure state with one memory observation."""
         active = bool(self.incidents and self.incidents[-1]["end_ns"] is None)
@@ -149,8 +163,8 @@ class Clips:
             self.until = t + 10_000_000_000
         if t <= self.until:
             self.windows[-1].update(last=seq, post_complete=t == self.until)
-        elif self.until >= 0:
-            self.windows[-1]["post_complete"] = True
+        elif self.until >= 0 and not self.windows[-1]["post_complete"]:
+            self.windows[-1].update(last=seq, post_complete=True)
 
 
 def publish(path, text):
@@ -183,19 +197,10 @@ def report(root):
     minimum = None
     host_min = None
     missing_power = 0
-    gaps = 0
-    last = None
-    previous = -1
     clips = Clips()
     for row, size in samples(
         root / (prefix + "events.jsonl"), complete, dropped, with_size=True
     ):
-        if row["seq"] != previous + 1:
-            pressure.since = None
-        previous = row["seq"]
-        if last is not None and row["t_ns"] - last > 300_000_000:
-            gaps += 1
-        last = row["t_ns"]
         if not fake and row.get("power_mw") is None:
             missing_power += 1
         available = row.get("available_bytes")
@@ -204,7 +209,7 @@ def report(root):
                 available if host_min is None else min(host_min, available)
             )
         before = len(pressure.incidents)
-        pressure.update(row["t_ns"], row["free_bytes"])
+        pressure.observe(row)
         reasons = []
         if row.get("marker") is True:
             reasons.append("manual")
@@ -220,7 +225,7 @@ def report(root):
         count += 1
         missing += row["free_bytes"] is None
     if dropped and (
-        previous + 1 - count != dropped or count != meta.get("samples")
+        pressure.sequence + 1 - count != dropped or count != meta.get("samples")
     ):
         raise ValueError("drop count mismatch")
     complete = complete and count > 0 and count == meta.get("samples")
@@ -228,7 +233,7 @@ def report(root):
         incidents=pressure.incidents,
         clips=clips.windows,
         dropped=dropped,
-        gaps=gaps,
+        gaps=pressure.gaps,
         min_available_bytes=host_min,
         missing_power=None if fake else missing_power,
         threshold_mib=threshold,
@@ -247,7 +252,7 @@ def report(root):
     lines = [
         f"# {label} recording ({status})",
         "",
-        f"{count} samples, {dropped} dropped, {missing} missing GPU memory readings, {gaps} gaps over 300 ms.",
+        f"{count} samples, {dropped} dropped, {missing} missing GPU memory readings, {pressure.gaps} sequence or time gaps (>300 ms).",
         f"Minimum free GPU memory was {mib(minimum)}.",
         f"Minimum available host memory was {mib(host_min)}.",
         f"Incident count below {threshold} MiB for at least one second = {len(pressure.incidents)}.",
@@ -324,23 +329,15 @@ def monitor(root: Path) -> None:
     final_seq = None
     latest = None
     host = None
-    previous = -1
-    gaps = 0
     for row in samples(path, False, 2**63 - 1, follow=True):
         if isinstance(row, dict):
-            t = row["t_ns"]
-            lost |= row["seq"] != previous + 1
-            if row["seq"] != previous + 1 or (
-                latest and t - latest["t_ns"] > 300_000_000
-            ):
-                gaps += 1
-                pressure.since = None
-            previous = row["seq"]
+            lost |= row["seq"] != pressure.sequence + 1
+            pressure.observe(row)
             if "available_bytes" in row:
                 host = row
-            pressure.update(t, row["free_bytes"])
             latest = row
             continue
+        previous = pressure.sequence
         state = _validate_manifest(_read_manifest(manifest), bool(prefix))
         if state["origin_ns"] != origin or state["threshold_mib"] != threshold:
             raise ValueError("capture changed; reconnect")
@@ -384,7 +381,7 @@ def monitor(root: Path) -> None:
                     seq=previous,
                     age_ns=age,
                     free_bytes=free,
-                    gaps=gaps,
+                    gaps=pressure.gaps,
                     status=status,
                     available_bytes=host.get("available_bytes")
                     if host_age is not None and 0 <= host_age <= 1_500_000_000

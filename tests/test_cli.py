@@ -56,6 +56,18 @@ class Replay(unittest.TestCase):
         self.assertEqual((b["first"], b["last"]), (600, 960))
         self.assertFalse(b["post_complete"])
 
+    def test_clip_includes_first_sample_confirming_deadline(self):
+        self.trace([900] * 104)
+        rows = list(map(json.loads, self.events.read_text().splitlines()))
+        rows[0]["marker"] = True
+        for row in rows[1:]:
+            row["t_ns"] -= 1
+            row["end_ns"] = row["t_ns"]
+        self.events.write_text("".join(json.dumps(x) + "\n" for x in rows))
+        (clip,) = self.report()["clips"]
+        self.assertTrue(clip["post_complete"])
+        self.assertEqual(clip["last"], 101)
+
     def test_missing_post_trigger_evidence(self):
         self.trace([500] * 11 + [900] * 5)
         rows = list(map(json.loads, self.events.read_text().splitlines()))
@@ -74,7 +86,9 @@ class Replay(unittest.TestCase):
         )
         rows[1]["marker"] = rows[2]["marker"] = True
         self.events.write_text("".join(json.dumps(x) + "\n" for x in rows))
-        first, second = self.report()["clips"]
+        summary = self.report()
+        self.assertEqual(summary["gaps"], 1)
+        first, second = summary["clips"]
         self.assertEqual((first["last"], second["first"]), (1, 3))
         self.assertFalse(first["post_complete"])
 
