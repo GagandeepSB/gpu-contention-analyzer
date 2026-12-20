@@ -9,6 +9,9 @@ RuntimeDirectoryPreserve=no
 UMask=0077
 ExecStart=%h/.local/opt/gpucheck-dev/bin/gpucheck record --backend nvml --duration 3600 --out %t/gpucheck-recorder-v1/session
 KillSignal=SIGINT
+# Rotate on normal completion only. An interrupt ends recording cleanly.
+SuccessExitStatus=130
+RestartPreventExitStatus=130
 TimeoutStopSec=10
 Restart=on-success
 RestartSec=5

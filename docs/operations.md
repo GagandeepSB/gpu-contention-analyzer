@@ -184,9 +184,10 @@ The installed automatic cache policy alone supplies no verified reserve pair.
    across conditions. Exclude unrelated activity and power profile changes.
 
 Release remains gated on live qualification and an owner-selected license.
-Application changes and rollback are unavailable. The optional service
-has a unit validation check, but its login and rotation lifecycle still
-needs an opted-in session test.
+Application changes and rollback are unavailable. Run `bash tests/service.sh`
+after a native build to test rotation, private directory permissions, stop
+and failure handling with transient user units and mock NVML. This passed
+locally. Login startup remains untested. No unit is installed or enabled.
 
 ## Frame analysis benchmark
 
