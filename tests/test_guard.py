@@ -1,3 +1,4 @@
+import io
 import os
 import unittest
 from types import SimpleNamespace
@@ -14,6 +15,59 @@ from gpucheck.workload import (
 
 
 class Guard(unittest.TestCase):
+    def monitor(self):
+        guard = Watchdog(policy=(1, 10, 100, 100))
+        guard.origin = 100
+        guard.frames = io.BytesIO(b'{"present_ns":200,"received_ns":200}\n')
+        guard.events = io.BytesIO(b'{"t_ns":100,"free_bytes":1}\n')
+        return guard
+
+    @patch("gpucheck.guard.now", return_value=200)
+    def test_invalid_observations(self, _clock):
+        for stream, data in (
+            (
+                "frames",
+                b'{"present_ns":201,"received_ns":200}\n{"present_ns":200,"received_ns":200}\n',
+            ),
+            ("frames", b'{"present_ns":true,"received_ns":200}\n'),
+            ("frames", b"x" * 65537),
+            ("events", b'{"t_ns":101,"free_bytes":1}\n'),
+            ("events", b'{"t_ns":100,"free_bytes":-1}\n'),
+            ("events", b'{"t_ns":100,"free_bytes":true}\n'),
+            (
+                "events",
+                b'{"t_ns":90,"free_bytes":1}\n{"t_ns":89,"free_bytes":1}\n',
+            ),
+        ):
+            with self.subTest(stream=stream, data=data[:60]):
+                guard = self.monitor()
+                setattr(guard, stream, io.BytesIO(data))
+                with self.assertRaises(RuntimeError):
+                    guard.check()
+
+    @patch("gpucheck.guard.now", return_value=200)
+    def test_feedback_order_and_discards(self, _clock):
+        guard = self.monitor()
+        guard.frames = io.BytesIO(
+            b'{"commit_ns":100}\n'
+            b'{"present_ns":150,"received_ns":160}\n'
+            b'{"present_ns":0,"received_ns":200}\n'
+        )
+        guard.check()
+        self.assertEqual(guard.last_frame, 150)
+        guard.frames = io.BytesIO(b'{"present_ns":160,"received_ns":170}\n')
+        with self.assertRaisesRegex(RuntimeError, "presentation"):
+            guard.check()
+
+    def test_pressure_bounds_lease_even_without_new_samples(self):
+        guard = self.monitor()
+        with patch("gpucheck.guard.now", return_value=200):
+            guard.check()
+        self.assertEqual(guard.expires, 10_000_200)
+        with patch("gpucheck.guard.now", return_value=guard.expires):
+            with self.assertRaisesRegex(RuntimeError, "pressure"):
+                guard.check()
+
     def test_expired_after_connect(self):
         with (
             patch("gpucheck.workload.DispatchConnection") as client,
