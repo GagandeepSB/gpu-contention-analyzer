@@ -7,15 +7,23 @@ import sys
 import tempfile
 import time
 from collections import deque
+from collections.abc import Iterator
 from pathlib import Path
 
 
-def integer(value):
+def integer(value: object) -> bool:
     """Check the trace integer range without accepting booleans."""
     return type(value) is int and 0 <= value < 2**63
 
 
-def samples(path, complete, dropped=0, *, with_size=False, follow=False):
+def samples(
+    path: Path,
+    complete: bool,
+    dropped: int = 0,
+    *,
+    with_size: bool = False,
+    follow: bool = False,
+) -> Iterator[dict | tuple[dict, int] | tuple[int, os.stat_result]]:
     """Validate and yield recorded telemetry samples."""
     previous = -1
     last = -1
@@ -86,7 +94,7 @@ def samples(path, complete, dropped=0, *, with_size=False, follow=False):
 class Pressure:
     """Track low-memory intervals and recovery."""
 
-    def __init__(self, threshold):
+    def __init__(self, threshold: int) -> None:
         self.threshold = threshold
         self.incidents = []
         self.since = None
@@ -95,7 +103,7 @@ class Pressure:
         self.sequence = -1
         self.gaps = 0
 
-    def observe(self, row):
+    def observe(self, row: dict) -> None:
         """Count a discontinuity once even if both clocks and sequence jump."""
         t = row["t_ns"]
         if row["seq"] != self.sequence + 1 or (
@@ -106,7 +114,7 @@ class Pressure:
         self.sequence = row["seq"]
         self.update(t, row["free_bytes"])
 
-    def update(self, t, free):
+    def update(self, t: int, free: int | None) -> None:
         """Advance pressure state with one memory observation."""
         active = bool(self.incidents and self.incidents[-1]["end_ns"] is None)
         if self.last is not None and t - self.last > 300_000_000:
@@ -133,13 +141,13 @@ class Pressure:
 class Clips:
     """Index existing samples so incident windows consume no extra trace space."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.history = deque()
         self.size = 0
         self.windows = []
         self.until = -1
 
-    def add(self, row, trigger, size):
+    def add(self, row: dict, trigger: list[str], size: int) -> None:
         """Extend incident evidence with the next sample."""
         t, seq = row["t_ns"], row["seq"]
         if self.history:
@@ -168,7 +176,7 @@ class Clips:
             self.windows[-1].update(last=seq, post_complete=True)
 
 
-def publish(path, text):
+def publish(path: Path, text: str) -> None:
     """Publish the completed report atomically."""
     with tempfile.NamedTemporaryFile(
         mode="w", dir=path.parent, delete=False
@@ -177,7 +185,7 @@ def publish(path, text):
     Path(out.name).replace(path)
 
 
-def report(root):
+def report(root: Path) -> None:
     """Summarize a trace and extract incident clips."""
     fake = (root / "synthetic-events.jsonl").exists()
     prefix = "synthetic-" if fake else ""
@@ -247,7 +255,7 @@ def report(root):
     label = "SYNTHETIC" if fake else "DEVICE"
     status = "complete" if complete else "INCOMPLETE"
 
-    def mib(value):
+    def mib(value: int | None) -> str:
         return "unavailable" if value is None else f"{value / 1048576:.1f} MiB"
 
     lines = [

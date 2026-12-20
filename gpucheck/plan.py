@@ -30,7 +30,7 @@ _DURATIONS = (
 )
 
 
-def unique_object(pairs):
+def unique_object(pairs: list[tuple[str, object]]) -> dict:
     """Reject duplicate plan keys during JSON decoding."""
     result = dict(pairs)
     if len(result) != len(pairs):

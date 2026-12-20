@@ -12,7 +12,7 @@ class DisplayError(RuntimeError):
     pass
 
 
-def hypr_state(name):
+def hypr_state(name: str) -> object:
     """Read compositor state through hyprctl."""
     try:
         return json.loads(
@@ -26,7 +26,7 @@ def hypr_state(name):
         ) from exc
 
 
-def check_display():
+def check_display() -> None:
     """Verify display readiness and probe visibility when supplied."""
     if not os.getenv("HYPRLAND_INSTANCE_SIGNATURE"):
         return
@@ -45,7 +45,7 @@ def check_display():
         raise DisplayError("Wake and focus the display before capture.")
 
 
-def pin_probe(child):
+def pin_probe(child: subprocess.Popen) -> bool:
     """Pin only a mapped floating probe. Its window dies with the child."""
     if not os.getenv("HYPRLAND_INSTANCE_SIGNATURE"):
         return False

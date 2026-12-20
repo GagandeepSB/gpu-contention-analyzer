@@ -3,19 +3,28 @@
 import csv
 import json
 import re
+from collections.abc import Iterable, Sequence
+from pathlib import Path
 from statistics import median
+from typing import Protocol
 
 from gpucheck.frames import distribution, effect, measure, read_frames, summary
 from gpucheck.report import Pressure, integer, samples
 from gpucheck.storage import save
 
 
-def read(path):
+def read(path: Path) -> dict:
     """Decode a JSON evidence file."""
     return json.loads(path.read_text())
 
 
-def telemetry(root, start, end, issues, coverage):
+def telemetry(
+    root: Path,
+    start: int,
+    end: int,
+    issues: list[str],
+    coverage: tuple[int, int],
+) -> dict:
     """Check recorder integrity and summarize the requested interval."""
     folder = root / "telemetry"
     m = read(folder / "manifest.json")
@@ -78,7 +87,9 @@ def telemetry(root, start, end, issues, coverage):
     )
 
 
-def requests(rows, start, end, issues):
+def requests(
+    rows: Iterable[dict], start: int, end: int, issues: list[str]
+) -> dict:
     """Summarize phase timings and flag incomplete responses."""
     first = []
     rates = []
@@ -148,7 +159,7 @@ def requests(rows, start, end, issues):
     )
 
 
-def inspect(root, idle):
+def inspect(root: Path, idle: bool) -> dict:
     """Collect metrics and exclusions for one capture."""
     m = read(root / "trial.json")
     if m.get("v") != 1:
@@ -255,7 +266,7 @@ def inspect(root, idle):
     return data
 
 
-def decide(rows, metrics=None):
+def decide(rows: list[dict], metrics: dict | None = None) -> str:
     """Check one four-trial block against two idle references."""
     a, b, *trials = rows
     if len(trials) != 4:
@@ -311,7 +322,7 @@ def decide(rows, metrics=None):
     )
 
 
-def workload_group(settings):
+def workload_group(settings: object) -> tuple[str | None, str | None]:
     """Extract fixture and cache identity from recorded settings."""
     if isinstance(settings, list) and len(settings) >= 3:
         fixture, cache = settings[0], settings[2]
@@ -320,7 +331,7 @@ def workload_group(settings):
     return None, None
 
 
-def blocks(rows):
+def blocks(rows: list[dict]) -> list[dict]:
     """Evaluate consecutive blocks using the same idle references."""
     reports = []
     for i in range(2, len(rows), 4):
@@ -335,7 +346,7 @@ def blocks(rows):
     return reports
 
 
-def terminal(root):
+def terminal(root: Path) -> str:
     """Classify the final state from the trial manifest."""
     try:
         m = read(root / "trial.json")
@@ -350,7 +361,9 @@ def terminal(root):
         return "invalid"
 
 
-def qualify(rows, gap_limit, long_limit):
+def qualify(
+    rows: list[dict], gap_limit: float, long_limit: float
+) -> list[dict]:
     """Require an independent reverse block in each workload/cache group."""
     groups = {}
     for i, t in enumerate(rows[2:]):
@@ -379,10 +392,16 @@ def qualify(rows, gap_limit, long_limit):
     return results
 
 
-def rank(refs, trials, item, gap_limit, long_limit):
+def rank(
+    refs: list[dict],
+    trials: list[dict],
+    item: dict,
+    gap_limit: float,
+    long_limit: float,
+) -> str:
     """Apply presentation limits before comparing paired throughput."""
 
-    def exceeds(base, run):
+    def exceeds(base: dict, run: dict) -> bool:
         return (
             run["gap_ms"]["p99"] > base["gap_ms"]["p99"] * (1 + gap_limit)
             or run["long_fraction"] - base["long_fraction"] > long_limit
@@ -462,7 +481,7 @@ def rank(refs, trials, item, gap_limit, long_limit):
     ) + " faster under tested conditions"
 
 
-def verdict(d):
+def verdict(d: dict) -> str:
     """Format a workload decision for the human report."""
     lines = [f"{d['fixture']} / {d['cache']} — {d['result']}"]
     if "median_tokens_s" in d:
@@ -486,7 +505,9 @@ def verdict(d):
     return "\n\n".join(lines)
 
 
-def compare(roots, out, tolerance=None):
+def compare(
+    roots: Sequence[Path], out: Path, tolerance: Sequence[float] | None = None
+) -> None:
     """Write comparison evidence in capture order."""
     rows = []
     reference = None
@@ -599,7 +620,7 @@ def compare(roots, out, tolerance=None):
         ]
     ]
 
-    def fmt(v):
+    def fmt(v: float | None) -> str:
         return "—" if v is None else f"{v:.3f}"
 
     for r in rows:
@@ -640,7 +661,15 @@ def compare(roots, out, tolerance=None):
     print(report)
 
 
-def timeline(root, row, writer):
+class RowWriter(Protocol):
+    """Accept rows for the timeline CSV."""
+
+    def writerow(self, row: Iterable[object], /) -> object:
+        """Write one row."""
+        ...
+
+
+def timeline(root: Path, row: dict, writer: RowWriter) -> None:
     """Join observed events on the monotonic clock without interpolating."""
     if "first_ms" not in row:
         return

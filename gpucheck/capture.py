@@ -5,6 +5,7 @@ import hashlib
 import os
 import subprocess
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from gpucheck.display import DisplayError, check_display, pin_probe
@@ -14,7 +15,7 @@ from gpucheck.storage import save
 now = time.monotonic_ns
 
 
-def profile():
+def profile() -> str:
     """Read the active power profile when available."""
     try:
         return subprocess.check_output(
@@ -28,7 +29,9 @@ def profile():
 
 
 @contextlib.contextmanager
-def capture(root, build, seconds, hz, telemetry=True):
+def capture(
+    root: Path, build: Path, seconds: int, hz: float, telemetry: bool = True
+) -> Iterator[tuple[dict, Callable[[], None]]]:
     """Supervise the probe and optional recorder for one trial."""
     check_display()
     root.mkdir(parents=True, mode=0o700)
@@ -71,7 +74,7 @@ def capture(root, build, seconds, hz, telemetry=True):
                         ]
                     )
 
-                def live_check():
+                def live_check() -> None:
                     check_graphics()
                     if meta["graphics"] != "watching":
                         raise RuntimeError("graphics unavailable")

@@ -6,7 +6,7 @@ from pathlib import Path
 from gpucheck.compare import inspect, terminal
 
 
-def _number(value):
+def _number(value: object) -> float | None:
     if type(value) is int or (type(value) is float and math.isfinite(value)):
         return value
     return None

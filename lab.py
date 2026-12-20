@@ -13,7 +13,7 @@ from gpucheck.plan import dry_run
 from gpucheck.workload import run
 
 
-def main():
+def main() -> None:
     """Parse lab arguments and dispatch the selected command."""
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(required=True, dest="command")
