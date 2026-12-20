@@ -12,11 +12,16 @@ def rows(file):
     """Yield complete records and leave partial lines for the next check."""
     while True:
         pos = file.tell()
-        line = file.readline()
+        line = file.readline(65537)
+        if len(line) > 65536:
+            raise RuntimeError("oversized observation")
         if not line.endswith(b"\n"):
             file.seek(pos)
             return
-        yield json.loads(line)
+        record = json.loads(line)
+        if not isinstance(record, dict):
+            raise RuntimeError("invalid observation")
+        yield record
 
 
 def limits():
@@ -85,21 +90,42 @@ class Watchdog:
         self.check_graphics = check_graphics
         self.lead = None
         self.expires = 2**63 - 1
+        self.last_received = 0
         self.last_frame = self.last_sample = self.low = None
 
     def check(self):
         """Read pending evidence and raise if a safety limit was crossed."""
         self.check_graphics()
-        if self.lead:
-            self.expires = lead_deadline(*self.lead)
+        self.expires = lead_deadline(*self.lead) if self.lead else 2**63 - 1
         for x in rows(self.frames):
-            if x.get("present_ns"):
-                self.last_frame = x["present_ns"]
+            if "present_ns" not in x:
+                continue  # Commit records do not confirm presentation.
+            presented = x["present_ns"]
+            received = x.get("received_ns")
+            if (
+                type(presented) is not int
+                or type(received) is not int
+                or not 0 <= presented <= received <= now()
+                or received < self.last_received
+            ):
+                raise RuntimeError("invalid presentation time")
+            self.last_received = received
+            if presented:
+                self.last_frame = max(self.last_frame or 0, presented)
         for x in rows(self.events):
-            self.last_sample = self.origin + x["t_ns"]
-            if x["free_bytes"] is None:
+            offset = x.get("t_ns")
+            if type(offset) is not int or offset < 0:
+                raise RuntimeError("invalid telemetry time")
+            sample = self.origin + offset
+            if sample > now() or (
+                self.last_sample is not None and sample <= self.last_sample
+            ):
+                raise RuntimeError("invalid telemetry time")
+            self.last_sample = sample
+            free = x.get("free_bytes")
+            if type(free) is not int or free < 0:
                 raise RuntimeError("GPU unavailable")
-            if x["free_bytes"] < self.minimum * 1048576:
+            if free < self.minimum * 1048576:
                 if self.low is None:
                     self.low = self.last_sample
                 if self.last_sample - self.low >= self.pressure * 10**6:
@@ -109,11 +135,16 @@ class Watchdog:
         t = now()
         if (
             self.last_frame is None
-            or t - self.last_frame > self.silence * 10**6
+            or t - self.last_frame >= self.silence * 10**6
         ):
             raise RuntimeError("probe stalled")
         if (
             self.last_sample is None
-            or t - self.last_sample > self.heartbeat * 10**6
+            or t - self.last_sample >= self.heartbeat * 10**6
         ):
             raise RuntimeError("telemetry stalled")
+        if self.low is not None:
+            deadline = self.low + self.pressure * 10**6
+            if t >= deadline:
+                raise RuntimeError("sustained pressure")
+            self.expires = min(self.expires, deadline)
