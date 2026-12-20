@@ -49,6 +49,7 @@ def telemetry(root, start, end, issues):
         (i["end_ns"] or end) - i["start_ns"] for i in pressure.incidents
     )
     return dict(
+        simulated=m["simulated"] is not False,
         gpu=m["gpu_model"],
         driver=m["driver"],
         minimum_mib=min(free) / 1048576 if free else None,
@@ -163,7 +164,7 @@ def inspect(root, idle):
         capture_end=m["end"],
         name=root.name,
         issues=issues,
-        synthetic=m.get("synthetic", False),
+        synthetic=m.get("synthetic", False) is not False or gpu["simulated"],
         environment=scene + [m.get("synthetic", False)],
         **gpu,
         **f,

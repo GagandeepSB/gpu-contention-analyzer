@@ -82,3 +82,55 @@ class MonitorTest(unittest.TestCase):
                 [r["used_mib"] for r in json.loads(out.getvalue())["rows"]],
                 [None, 44],
             )
+
+    def test_slow_reader_catches_up_and_reconnects_with_bounded_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "synthetic-manifest.json"
+            trace = root / "synthetic-events.jsonl"
+            meta = dict(
+                v=1,
+                clock="CLOCK_MONOTONIC",
+                origin_ns=1,
+                simulated=True,
+                samples=0,
+                incomplete=True,
+                dropped=0,
+                threshold_mib=512,
+                stop="unfinished",
+            )
+            manifest.write_text(json.dumps(meta))
+            trace.touch()
+
+            def finish(_):
+                with trace.open("a") as stream:
+                    for seq in range(320):
+                        t = seq * 100_000_000
+                        row = dict(
+                            v=1,
+                            seq=seq,
+                            t_ns=t,
+                            end_ns=t + 1,
+                            kind="sample",
+                            source="fake",
+                            error=None,
+                            free_bytes=0 if seq % 32 < 11 else 1024**3,
+                        )
+                        print(json.dumps(row), file=stream)
+                meta.update(samples=320, incomplete=False, stop="duration")
+                manifest.write_text(json.dumps(meta))
+
+            with (
+                patch("time.sleep", finish),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                monitor(root)
+                monitor(root)
+            initial, final, replay = map(
+                json.loads, out.getvalue().splitlines()
+            )
+            self.assertFalse(initial["complete"])
+            self.assertEqual(final, replay)
+            self.assertEqual(final["seq"], 319)
+            self.assertEqual(len(final["incidents"]), 8)
+            self.assertEqual(final["incidents"][-1]["end_ns"], 31_900_000_000)

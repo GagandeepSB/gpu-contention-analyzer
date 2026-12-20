@@ -92,9 +92,9 @@ The enabled NVML lane tests a mock driver without requiring GPU hardware.
 NVML signatures and units follow the NVIDIA go-nvml API 13 header.
 The temperature query uses the legacy driver entry point.
 
-This prototype supports one GPU by index. It uses a bounded writer queue
-and the full trace for incident history. It has no live alerts, separate
-incident clips or automatic tuning. The device sampler queues up to 4,096 samples. On overflow it drops the oldest pending sample, stops sampling and marks the capture incomplete. Always check the manifest before using events. A writer failure preserves the partial trace for diagnosis. Synthetic replay writes synchronously.
+Select one GPU by index or set `GPUCHECK_GPU_UUID` for stable selection.
+Use `watch` for live warnings and `report` for incident windows in the original trace.
+The analyzer never tunes applications automatically. The device sampler queues up to 4,096 samples. On overflow it drops the oldest pending sample, stops sampling and marks the capture incomplete. Always check the manifest before using events. A writer failure preserves the partial trace for diagnosis. Synthetic replay writes synchronously.
 It does not identify other workloads or certify an idle baseline.
 
 ## Example from the four-second synthetic demo
@@ -215,6 +215,12 @@ and `scene`. Include `isolated: true` and a nonempty `controls` object with
 all other effective engine settings. The runner checks the model list and
 hashes the snapshot except reserve at both ends. Verify settings against
 the server yourself. The file records an operator assertion.
+
+## Inspect a single trial
+
+Run `python3 lab.py evidence runs/a1` to print numeric observations without
+local names, prompts or settings. A complete capture can still fail qualification.
+See [measured results and eligibility](docs/operations.md#inference-evidence).
 
 ## Check a plan offline
 

@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from gpucheck.compare import compare, read
+from gpucheck.evidence import summarize
 from gpucheck.storage import save
 
 NS = 10**9
@@ -171,6 +172,58 @@ class Evidence(unittest.TestCase):
             self.assertIn(
                 "graphics monitoring incomplete or fault detected",
                 rows[2]["issues"],
+            )
+
+
+class ShareableEvidence(unittest.TestCase):
+    def test_export_excludes_local_strings(self):
+        from unittest.mock import patch
+
+        row = dict(
+            settings=["private"],
+            synthetic=False,
+            binding="private",
+            issues=["private"],
+            gap_ms={"p99": 6, "note": "private"},
+            first_ms=None,
+            matched=1,
+            completed=1,
+            failed=0,
+            cutoffs=0,
+            truncated=None,
+            aggregate=2,
+            minimum_mib=0,
+            pressure_s=0,
+            discarded=0,
+            max_gap_ms="private",
+        )
+        with (
+            patch("gpucheck.evidence.terminal", return_value="complete"),
+            patch("gpucheck.evidence.inspect", return_value=row),
+        ):
+            result = summarize("private")
+        self.assertNotIn("private", str(result))
+        self.assertEqual(result["gap_ms"]["p99"], 6)
+        self.assertEqual(result["minimum_mib"], 0)
+        self.assertIsNone(result["first_ms"]["p99"])
+        self.assertEqual(result["verdict"], "insufficient evidence")
+
+    def test_manifest_simulation_and_abort(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.assertEqual(summarize(root)["state"], "incomplete")
+            create(root, 1, 100)
+            trial = root / "trial.json"
+            save(trial, dict(read(trial), synthetic=False))
+            manifest = root / "telemetry/manifest.json"
+            save(manifest, dict(read(manifest), simulated=True))
+            result = summarize(root)
+            self.assertTrue(result["synthetic"])
+            self.assertEqual(result["matched"], 40)
+            save(trial, dict(read(trial), abort="private"))
+            self.assertEqual(
+                summarize(root),
+                dict(state="aborted", verdict="insufficient evidence"),
             )
 
 
