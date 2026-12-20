@@ -110,6 +110,29 @@ on this setup at 10 Hz. These provisional budgets include headroom above
 the observed values. Two pairs cannot establish a general overhead bound.
 The measurements cover the probe window without project inference.
 
+### Check the recorder budgets
+
+From the repository root on Linux with NVML, use a fresh output directory.
+This runs only the recorder. The trace contains a private GPU identifier.
+
+```sh
+cmake -S . -B build-speed -DCMAKE_BUILD_TYPE=Release
+cmake --build build-speed --target gpucheck
+python3 -m tests.bench_recorder build-speed/gpucheck runs/overhead-new
+```
+
+The command exits nonzero on invalid evidence or a budget overrun.
+Repeat an overrun under matching conditions before diagnosing a regression.
+The event budget measures disk growth. The separate schema limit of
+65,536 bytes per line bounds validation even for oversized recordings.
+
+One Release run on the RTX 5060 above recorded all 600 samples in 60 seconds
+with no skips or drops. The recorder used 0.097542 CPU seconds including
+startup, peaked at 31,768 KiB RSS and wrote 195,595 event bytes. Absolute
+deviation from the 100 ms target across 599 intervals was 43.534 µs at p50,
+137.985 µs at p95 and 159.984 µs at p99 (nearest rank). A single run checks
+the budgets without establishing a speedup.
+
 ## Measuring host counter parsing
 
 Use the same two snapshots for both builds. The benchmark rewinds the inputs

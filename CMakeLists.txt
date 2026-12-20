@@ -61,7 +61,7 @@ if(WAYLAND)
   endforeach()
 endif()
 if(BUILD_TESTING)
-  foreach(suite monitor lab plan guard display stream compare evidence)
+  foreach(suite monitor overhead lab plan guard display stream compare evidence)
     add_test(NAME ${suite} COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_${suite}
       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   endforeach()
