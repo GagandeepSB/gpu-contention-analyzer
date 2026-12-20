@@ -260,6 +260,14 @@ class Replay(unittest.TestCase):
         )
         self.assertEqual(p.returncode, 1)
         self.root /= "limited"
+        manifest = json.loads(
+            (self.root / "synthetic-manifest.json").read_text()
+        )
+        self.assertEqual(manifest["stop"], "write failure")
+        self.assertEqual(
+            manifest["samples"],
+            (self.root / "synthetic-events.jsonl").read_bytes().count(b"\n"),
+        )
         self.assertTrue(self.report()["incomplete"])
 
 

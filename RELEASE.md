@@ -48,7 +48,7 @@ persistent native installation and the optional user service.
 ## Live observation prerequisites
 
 Live NVIDIA recording requires a compatible NVIDIA driver and NVML available
-to the build/runtime, plus access to procfs. The default device is index zero.
+to the build/runtime, plus access to procfs. Automatic selection requires exactly one visible GPU.
 On a multi-GPU machine, set `GPUCHECK_GPU_UUID` to a UUID reported by
 `nvidia-smi -L` consistently before doctor, recording, or a lab run. An invalid
 selection does not fall back to another device. Use a build with NVML enabled
