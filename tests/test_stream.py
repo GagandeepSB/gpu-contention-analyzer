@@ -113,7 +113,7 @@ class Client(unittest.TestCase):
                         "monitor JSONDecodeError",
                     )
                 self.assertTrue(request(url, "coding", "coding", 2)["correct"])
-                self.assertEqual(server.body["max_tokens"], 64)
+                self.assertEqual(server.body["max_tokens"], 128)
                 self.assertEqual(
                     [m["role"] for m in server.body["messages"]],
                     ["user", "assistant", "user"],

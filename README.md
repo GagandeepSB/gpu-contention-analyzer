@@ -164,13 +164,13 @@ python3 lab.py run runs/short --build build-native --hz 164.956 \
   --reserve "$RESERVE_MIB"
 ```
 
-Use your actual fixed refresh rate or omit it for unknown refresh. Repeat with coding in a fresh directory. The short fixture checks a single integer within 32 tokens. The coding fixture checks all ten terms of `sum(f(i) for i in range(10))` for `f(x) = x*x+1` and their sum in one exact equation within 64 tokens. The workload hash includes the output cap. Start a new comparison block after changing fixtures.
+Use your actual fixed refresh rate or omit it for unknown refresh. Repeat with coding in a fresh directory. The short fixture checks a single integer within 32 tokens. The coding fixture checks all ten terms of `sum(f(i) for i in range(10))` for `f(x) = x*x+1` and their sum in one exact equation within 128 tokens. The workload hash includes the output cap, pacing budgets and measurement duration. Start a new comparison block after changing fixtures.
 
 A response that reaches the token limit fails even if its text matches. Matched/N counts exact answers among completed requests. Truncated counts server-reported length stops. Cutoffs count requests cancelled at a phase boundary.
 
 A worker streams one request at a time with a 10 s socket timeout and a 15 s overall limit. The supervisor stops dispatch on low memory and cancels on sustained pressure, stale samples or stalled presentation. Disconnecting cannot guarantee server cancellation or driver recovery.
 
-The default is 60 s idle, 30 s warmup, 120 s measured and 60 s recovery. A trial stops early if it exhausts its 120-request budget. After manually restarting the server, use --cache cold --confirm-manual-restart to label the first request separately. Only warmed requests enter steady-state results. Record --reserve in MiB only when verified. These flags never change server settings. Request timestamps are absolute monotonic nanoseconds. Raw replies and authorization headers stay out of the logs.
+The default is 60 s idle, 30 s warmup, 120 s measured and 60 s recovery. The supervisor spaces up to 24 warmup and 96 measured requests across their phases (at least 1.25 s between launches within each default phase). Slow responses reduce the count. Aggregate rates reflect paced load. After manually restarting the server, use --cache cold --confirm-manual-restart to label the first request separately. Only warmed requests enter steady-state results. Record --reserve in MiB only when verified. These flags never change server settings. Request timestamps are absolute monotonic nanoseconds. Raw replies and authorization headers stay out of the logs.
 
 ### Compare one reserve change
 
