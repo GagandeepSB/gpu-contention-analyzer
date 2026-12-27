@@ -23,14 +23,14 @@ FIXTURES = {
         [
             "In Python, define f(x) to return x*x+1.",
             "def f(x):\n    return x*x+1",
-            "Evaluate sum(f(i) for i in range(10)). Show your work by writing the addition of the ten individual return values followed by = and their sum. No prose.",
+            "Evaluate sum(f(i) for i in range(10)). Output one line only: the ten decimal values separated by space plus space, then space equals space and the decimal total. No code or explanation.",
         ],
         "1 + 2 + 5 + 10 + 17 + 26 + 37 + 50 + 65 + 82 = 295",
     ),
 }
 
 
-TOKEN_LIMIT = {"short": 32, "coding": 64}
+TOKEN_LIMIT = {"short": 32, "coding": 128}
 
 
 def stream(response: http.client.HTTPResponse) -> Iterator[dict]:
@@ -238,6 +238,28 @@ def supervised(w: Watchdog, a: Namespace, deadline: int) -> dict:
     return dict(launched=launched, **result)
 
 
+PHASE_BUDGETS = {"warmup": 24, "inference": 96}
+
+
+def dispatch_slots(
+    w: Watchdog, phase: str, start: int, deadline: int
+) -> Iterator[None]:
+    """Space launches across the phase without catching up after slow replies."""
+    count = PHASE_BUDGETS[phase]
+    interval = (deadline - start + count - 1) // count
+    for _ in range(count):
+        w.check()
+        while w.low is not None and now() < deadline:
+            time.sleep(0.05)
+            w.check()
+        launch = now()
+        if deadline - launch < 2_000_000_000:
+            break
+        yield None
+        observe(w, min(deadline, launch + interval))
+    observe(w, deadline)
+
+
 def observe(watchdog: Watchdog, until: int) -> None:
     """Maintain watchdog checks through a passive phase."""
     while True:
@@ -340,7 +362,12 @@ def run(a: Namespace) -> None:
             restart=a.restart,
             workload_hash=hashlib.sha256(
                 json.dumps(
-                    (FIXTURES[a.fixture], TOKEN_LIMIT[a.fixture])
+                    (
+                        FIXTURES[a.fixture],
+                        TOKEN_LIMIT[a.fixture],
+                        PHASE_BUDGETS,
+                        a.seconds,
+                    )
                 ).encode()
             ).hexdigest(),
         )
@@ -365,7 +392,6 @@ def run(a: Namespace) -> None:
                 observe(w, m["idle"] + 60 * 10**9)
                 m["warmup"] = now()
                 save(a.root / "trial.json", m)
-                dispatched = 0
                 cold = a.cache == "cold"
                 for phase, duration in [
                     ("warmup", 30),
@@ -376,16 +402,7 @@ def run(a: Namespace) -> None:
                     if phase == "inference":
                         m.update(phase_start=start, phase_end=deadline)
                         save(a.root / "trial.json", m)
-                    while now() < deadline:
-                        w.check()
-                        if w.low is not None:
-                            time.sleep(0.05)
-                            continue
-                        if dispatched >= 120:
-                            raise RuntimeError(
-                                "request cap reached before phase end"
-                            )
-                        dispatched += 1
+                    for _ in dispatch_slots(w, phase, start, deadline):
                         result = supervised(w, a, deadline)
                         label = "cold" if cold else phase
                         cold = False
@@ -395,14 +412,10 @@ def run(a: Namespace) -> None:
                             flush=True,
                         )
                         if result.get("error") == "phase cutoff":
+                            observe(w, deadline)
                             break
                         if "error" in result:
                             raise RuntimeError(result["error"])
-                        if deadline - now() < 2e9:
-                            while now() < deadline:
-                                w.check()
-                                time.sleep(0.05)
-                            break
                 m["recovery"] = now()
                 save(a.root / "trial.json", m)
                 observe(w, m["recovery"] + 60 * 10**9)

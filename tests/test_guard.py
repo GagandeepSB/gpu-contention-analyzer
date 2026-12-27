@@ -259,3 +259,33 @@ class LeadLease(unittest.TestCase):
             self.assertEqual(original, snapshot(args))
             write(600, 5)
             self.assertNotEqual(original, snapshot(args))
+
+
+class PacingTest(unittest.TestCase):
+    def test_fast_and_slow_replies(self):
+        from gpucheck import workload
+
+        for phase, duration, latency, expected in [
+            ("warmup", 30, 0, 23),
+            ("inference", 120, 0, 95),
+            ("inference", 120, 3, 40),
+        ]:
+            clock = [0]
+            watchdog = Mock(low=None)
+
+            def advance(seconds, clock=clock):
+                clock[0] += round(seconds * 1e9)
+
+            launches = []
+            with (
+                patch.object(workload, "now", lambda clock=clock: clock[0]),
+                patch.object(workload.time, "sleep", advance),
+            ):
+                for _ in workload.dispatch_slots(
+                    watchdog, phase, 0, duration * 10**9
+                ):
+                    launches.append(clock[0])
+                    advance(latency)
+            self.assertEqual(len(launches), expected)
+            self.assertEqual(clock[0], duration * 10**9)
+            self.assertGreater(watchdog.check.call_count, expected)
