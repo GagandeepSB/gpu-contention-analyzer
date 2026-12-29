@@ -372,7 +372,7 @@ def run(a: Namespace) -> None:
             ).hexdigest(),
         )
         m["limits_mib_ms"] = policy
-        w = Watchdog(check_graphics, policy)
+        w = Watchdog(check_graphics, policy, hz=a.hz)
         if a.lead_ms is not None:
             w.lead = (a.root, a.lead_ms)
             m["lead_ms"] = a.lead_ms

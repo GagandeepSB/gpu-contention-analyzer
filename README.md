@@ -115,6 +115,8 @@ Observation only. This recording cannot establish the cause of a stutter.
 Keep the animated bar visible on one display. Substitute its fixed refresh
 rate below. Omit `--hz` for VRR or unknown refresh. In that case only timing
 distributions are meaningful. Keep the scene and power profile stable.
+During inference, the watchdog stops on a changed or unknown presentation
+output. With `--hz`, it also stops if reported refresh differs by over 2%.
 
 On Hyprland, capture checks the lock and monitor state at both ends.
 It uses the Lua dispatcher to pin its own floating probe across workspaces.

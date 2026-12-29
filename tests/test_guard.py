@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import unittest
 from types import SimpleNamespace
@@ -16,9 +17,11 @@ from gpucheck.workload import (
 
 class Guard(unittest.TestCase):
     def monitor(self):
-        guard = Watchdog(policy=(1, 10, 100, 100))
+        guard = Watchdog(policy=(1, 10, 100, 100), hz=60)
         guard.origin = 100
-        guard.frames = io.BytesIO(b'{"present_ns":200,"received_ns":200}\n')
+        guard.frames = io.BytesIO(
+            b'{"output":8,"refresh_ns":16666667,"present_ns":200,"received_ns":200}\n'
+        )
         guard.events = io.BytesIO(b'{"t_ns":100,"free_bytes":1}\n')
         return guard
 
@@ -27,7 +30,7 @@ class Guard(unittest.TestCase):
         for stream, data in (
             (
                 "frames",
-                b'{"present_ns":201,"received_ns":200}\n{"present_ns":200,"received_ns":200}\n',
+                b'{"present_ns":201,"received_ns":200}\n{"output":8,"refresh_ns":16666667,"present_ns":200,"received_ns":200}\n',
             ),
             ("frames", b'{"present_ns":true,"received_ns":200}\n'),
             ("frames", b"x" * 65537),
@@ -51,7 +54,7 @@ class Guard(unittest.TestCase):
         guard = self.monitor()
         guard.frames = io.BytesIO(
             b'{"commit_ns":100}\n'
-            b'{"present_ns":150,"received_ns":160}\n'
+            b'{"output":8,"refresh_ns":16666667,"present_ns":150,"received_ns":160}\n'
             b'{"present_ns":0,"received_ns":200}\n'
         )
         guard.check()
@@ -59,6 +62,39 @@ class Guard(unittest.TestCase):
         guard.frames = io.BytesIO(b'{"present_ns":160,"received_ns":170}\n')
         with self.assertRaisesRegex(RuntimeError, "presentation"):
             guard.check()
+
+    @patch("gpucheck.guard.now", return_value=201)
+    def test_output_and_refresh_across_polls(self, _clock):
+        for output, period, reason in (
+            (9, 16666667, "output"),
+            (0, 16666667, "output"),
+            (True, 16666667, "output"),
+            (8, 0, "refresh"),
+            (8, 8333333, "refresh"),
+            (8, None, "refresh"),
+        ):
+            with self.subTest(output=output, period=period):
+                guard = self.monitor()
+                guard.check()
+                row = dict(
+                    output=output,
+                    refresh_ns=period,
+                    present_ns=201,
+                    received_ns=201,
+                )
+                guard.frames = io.BytesIO(json.dumps(row).encode() + b"\n")
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    guard.check()
+
+    @patch("gpucheck.guard.now", return_value=200)
+    def test_unknown_refresh_allows_timing_only(self, _clock):
+        guard = self.monitor()
+        guard.hz = 0
+        guard.frames = io.BytesIO(
+            b'{"output":8,"refresh_ns":0,"present_ns":150,"received_ns":160}\n'
+        )
+        guard.check()
+        self.assertEqual(guard.last_frame, 150)
 
     def test_pressure_bounds_lease_even_without_new_samples(self):
         guard = self.monitor()
