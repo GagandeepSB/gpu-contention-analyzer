@@ -94,7 +94,11 @@ class Watchdog:
         self,
         check_graphics: Callable[[], None] = lambda: None,
         policy: tuple[int, int, int, int] = (512, 1000, 300, 500),
+        *,
+        hz: float = 0,
     ) -> None:
+        self.hz = hz
+        self.output = None
         self.minimum, self.pressure, self.heartbeat, self.silence = policy
         self.check_graphics = check_graphics
         self.lead = None
@@ -120,6 +124,21 @@ class Watchdog:
                 raise RuntimeError("invalid presentation time")
             self.last_received = received
             if presented:
+                output = x.get("output")
+                if (
+                    type(output) is not int
+                    or output <= 0
+                    or (self.output is not None and output != self.output)
+                ):
+                    raise RuntimeError("output changed or unknown")
+                self.output = output
+                period = x.get("refresh_ns")
+                if self.hz and (
+                    type(period) is not int
+                    or period <= 0
+                    or abs(period * self.hz / 1e9 - 1) > 0.02
+                ):
+                    raise RuntimeError("refresh mismatch")
                 self.last_frame = max(self.last_frame or 0, presented)
         for x in rows(self.events):
             offset = x.get("t_ns")
